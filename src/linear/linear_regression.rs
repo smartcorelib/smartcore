@@ -76,11 +76,28 @@
 //! let y_hat = model.predict_matrix(&x).unwrap();
 //! ```
 //!
+//! ### Statistical inference
+//!
+//! For a single-output model, [`LinearRegression::summary`] tells if the estimated coefficients are reliable.
+//! Let \\(N\\) be the number of observations, \\(p\\) the number of features and \\(A = [X, 1]\\) the design matrix with the intercept column.
+//! When the noise \\(\epsilon\\) is independent, with mean zero and constant variance \\(\sigma^2\\), then \\(Var(\hat{\beta}) = (A^TA)^{-1}\sigma^2\\).
+//! The summary uses these estimates:
+//!
+//! * the noise variance, \\(\hat{\sigma}^2 = \frac{RSS}{N - p - 1}\\), with \\(RSS = \sum_{i=1}^N (y_i - \hat{y}_i)^2\\). Its square root \\(\hat{\sigma}\\) is the residual standard error;
+//! * the standard error of a coefficient, \\(se(\hat{\beta}_j) = \hat{\sigma}\sqrt{v_j}\\), where \\(v_j\\) is the j-th diagonal element of \\((A^TA)^{-1}\\);
+//! * the t-statistic, \\(t_j = \hat{\beta}_j / se(\hat{\beta}_j)\\). If \\(|t_j|\\) is large (approximately more than 2), the feature is useful;
+//! * \\(R^2 = 1 - RSS / TSS\\), with \\(TSS = \sum_{i=1}^N (y_i - \bar{y})^2\\), and the adjusted \\(R^2 = 1 - (1 - R^2)\frac{N - 1}{N - p - 1}\\);
+//! * the F-statistic, \\(F = \frac{(TSS - RSS) / p}{RSS / (N - p - 1)}\\), tests if all the coefficients (not the intercept) are zero.
+//!
+//! `smartcore` does not compute \\((A^TA)^{-1}\\) directly. It uses the SVD \\(A = USV^T\\), thus \\((A^TA)^{-1} = VS^{-2}V^T\\).
+//!
 //! ## References:
 //!
 //! * ["Pattern Recognition and Machine Learning", C.M. Bishop, Linear Models for Regression](https://www.microsoft.com/en-us/research/uploads/prod/2006/01/Bishop-Pattern-Recognition-and-Machine-Learning-2006.pdf)
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 3. Linear Regression](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //! * ["Numerical Recipes: The Art of Scientific Computing",  Press W.H., Teukolsky S.A., Vetterling W.T, Flannery B.P, 3rd ed., Section 15.4 General Linear Least Squares](http://numerical.recipes/)
+//! * ["The Elements of Statistical Learning", Hastie T., Tibshirani R., Friedman J., 2nd ed., 3.2 Linear Regression Models and Least Squares](https://hastie.su.domains/ElemStatLearn/)
+//! * ["NIST Statistical Reference Datasets, Linear Least Squares Regression: Longley"](https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml)
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
@@ -147,6 +164,7 @@ pub struct LinearRegression<
 /// Statistics that describe the fit of a single-output [`LinearRegression`] model.
 ///
 /// Use [`LinearRegression::summary`] to compute these values.
+/// See the [module documentation](index.html#statistical-inference) for the formulas.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone)]
 pub struct LinearRegressionSummary<T: RealNumber> {
@@ -612,6 +630,7 @@ impl<
 
     /// Computes the standard errors, the t-statistics, \\(R^2\\), adjusted \\(R^2\\)
     /// and the F-statistic of the fitted model.
+    /// See the [module documentation](index.html#statistical-inference) for the formulas.
     /// * `x` - the _NxM_ matrix that was used to fit the model.
     /// * `y` - the target values that were used to fit the model.
     ///
