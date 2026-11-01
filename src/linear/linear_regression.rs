@@ -155,6 +155,9 @@ pub struct LinearRegressionSummary<T: RealNumber> {
     t_statistics: Vec<T>,
     intercept_t_statistic: T,
     residual_standard_error: T,
+    r2: T,
+    adjusted_r2: T,
+    f_statistic: T,
     degrees_of_freedom: usize,
 }
 
@@ -183,6 +186,21 @@ impl<T: RealNumber> LinearRegressionSummary<T> {
     /// Estimate of the standard deviation of the noise, \\(\hat{\sigma}\\).
     pub fn residual_standard_error(&self) -> T {
         self.residual_standard_error
+    }
+
+    /// Coefficient of determination, \\(R^2\\).
+    pub fn r2(&self) -> T {
+        self.r2
+    }
+
+    /// \\(R^2\\) adjusted for the number of features.
+    pub fn adjusted_r2(&self) -> T {
+        self.adjusted_r2
+    }
+
+    /// F-statistic of the test that all the coefficients (not the intercept) are zero.
+    pub fn f_statistic(&self) -> T {
+        self.f_statistic
     }
 
     /// Residual degrees of freedom, \\(N - p - 1\\).
@@ -592,7 +610,8 @@ impl<
         ))
     }
 
-    /// Computes the standard errors and the t-statistics of the fitted model.
+    /// Computes the standard errors, the t-statistics, \\(R^2\\), adjusted \\(R^2\\)
+    /// and the F-statistic of the fitted model.
     /// * `x` - the _NxM_ matrix that was used to fit the model.
     /// * `y` - the target values that were used to fit the model.
     ///
@@ -601,6 +620,8 @@ impl<
     /// * the shapes of `x` and `y` do not agree with the model;
     /// * _N_ is not larger than _M + 1_, thus no degrees of freedom remain for the noise;
     /// * \\(X^TX\\) is singular, for example when two features are collinear.
+    ///
+    /// When `y` is constant, \\(R^2\\), adjusted \\(R^2\\) and the F-statistic are NaN.
     ///
     /// ```
     /// use smartcore::linalg::basic::matrix::DenseMatrix;
@@ -658,15 +679,22 @@ impl<
         let degrees_of_freedom = n_samples - n_features - 1;
         let df = TX::from(degrees_of_freedom).unwrap();
 
-        // Residual sum of squares (RSS).
+        // Residual sum of squares (RSS) and total sum of squares (TSS).
         let y_hat = self.predict_matrix(x)?;
-        let rss = y
+        let n = TX::from(n_samples).unwrap();
+        let y_mean = y
             .iterator(0)
-            .zip(y_hat.iterator(0))
-            .fold(TX::zero(), |rss, (&y_i, &y_hat_i)| {
-                let residual = TX::from(y_i).unwrap() - y_hat_i;
-                rss + residual * residual
-            });
+            .fold(TX::zero(), |sum, &y_i| sum + TX::from(y_i).unwrap())
+            / n;
+        let (rss, tss) = y.iterator(0).zip(y_hat.iterator(0)).fold(
+            (TX::zero(), TX::zero()),
+            |(rss, tss), (&y_i, &y_hat_i)| {
+                let y_i = TX::from(y_i).unwrap();
+                let residual = y_i - y_hat_i;
+                let deviation = y_i - y_mean;
+                (rss + residual * residual, tss + deviation * deviation)
+            },
+        );
 
         // Diagonal of (A^T A)^-1, where A = [X, 1] is the design matrix with the
         // intercept column. With the SVD A = U S V^T, (A^T A)^-1 = V S^-2 V^T. Thus
@@ -710,12 +738,19 @@ impl<
             .collect();
         let intercept_t_statistic = *intercept.get((0, 0)) / intercept_standard_error;
 
+        let r2 = TX::one() - rss / tss;
+        let adjusted_r2 = TX::one() - (TX::one() - r2) * (n - TX::one()) / df;
+        let f_statistic = (tss - rss) / (TX::from(n_features).unwrap() * sigma2);
+
         Ok(LinearRegressionSummary {
             standard_errors,
             intercept_standard_error,
             t_statistics,
             intercept_t_statistic,
             residual_standard_error: sigma2.sqrt(),
+            r2,
+            adjusted_r2,
+            f_statistic,
             degrees_of_freedom,
         })
     }
@@ -1400,7 +1435,7 @@ mod tests {
     #[test]
     fn summary_matches_closed_form_simple_regression() {
         // With one feature, the statistics have closed forms:
-        // se(b) = sigma / sqrt(Sxx), se(a) = sigma * sqrt(1/n + mean(x)^2 / Sxx).
+        // se(b) = sigma / sqrt(Sxx), se(a) = sigma * sqrt(1/n + mean(x)^2 / Sxx) and F = t(b)^2.
         let x_values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         let y: Vec<f64> = vec![1.2, 1.9, 3.2, 3.8, 5.1, 5.8];
         let n = x_values.len() as f64;
@@ -1420,9 +1455,11 @@ mod tests {
             .zip(y.iter())
             .map(|(xi, yi)| (yi - intercept - slope * xi).powi(2))
             .sum();
+        let tss: f64 = y.iter().map(|yi| (yi - y_mean).powi(2)).sum();
         let sigma = (rss / (n - 2.0)).sqrt();
         let se_slope = sigma / sxx.sqrt();
         let se_intercept = sigma * (1.0 / n + x_mean * x_mean / sxx).sqrt();
+        let r2 = 1.0 - rss / tss;
 
         let x =
             DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0], &[5.0], &[6.0]]).unwrap();
@@ -1447,6 +1484,19 @@ mod tests {
             "t(a)",
         );
         assert_rel_eq(summary.residual_standard_error(), sigma, rtol, "sigma");
+        assert_rel_eq(summary.r2(), r2, rtol, "R^2");
+        assert_rel_eq(
+            summary.adjusted_r2(),
+            1.0 - (1.0 - r2) * (n - 1.0) / (n - 2.0),
+            rtol,
+            "adjusted R^2",
+        );
+        assert_rel_eq(
+            summary.f_statistic(),
+            (slope / se_slope).powi(2),
+            rtol,
+            "F statistic",
+        );
     }
 
     #[cfg_attr(
