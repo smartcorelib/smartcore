@@ -1433,6 +1433,131 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn summary_matches_nist_longley_certified_values() {
+        // NIST StRD "Longley" linear least squares data set and its certified values:
+        // https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml
+        // The design matrix is ill-conditioned, so this is a hard numerical test.
+        let x = DenseMatrix::from_2d_array(&[
+            &[83.0, 234289., 2356., 1590., 107608., 1947.],
+            &[88.5, 259426., 2325., 1456., 108632., 1948.],
+            &[88.2, 258054., 3682., 1616., 109773., 1949.],
+            &[89.5, 284599., 3351., 1650., 110929., 1950.],
+            &[96.2, 328975., 2099., 3099., 112075., 1951.],
+            &[98.1, 346999., 1932., 3594., 113270., 1952.],
+            &[99.0, 365385., 1870., 3547., 115094., 1953.],
+            &[100.0, 363112., 3578., 3350., 116219., 1954.],
+            &[101.2, 397469., 2904., 3048., 117388., 1955.],
+            &[104.6, 419180., 2822., 2857., 118734., 1956.],
+            &[108.4, 442769., 2936., 2798., 120445., 1957.],
+            &[110.8, 444546., 4681., 2637., 121950., 1958.],
+            &[112.6, 482704., 3813., 2552., 123366., 1959.],
+            &[114.2, 502601., 3931., 2514., 125368., 1960.],
+            &[115.7, 518173., 4806., 2572., 127852., 1961.],
+            &[116.9, 554894., 4007., 2827., 130081., 1962.],
+        ])
+        .unwrap();
+        let y: Vec<f64> = vec![
+            60323., 61122., 60171., 61187., 63221., 63639., 64989., 63761., 66019., 67857., 68169.,
+            66513., 68655., 69564., 69331., 70551.,
+        ];
+
+        // Certified standard deviations of the estimates B1..B6 and B0 (the intercept).
+        let certified_se = [
+            84.9149257747669,
+            0.334910077722432E-01,
+            0.488399681651699,
+            0.214274163161675,
+            0.226073200069370,
+            455.478499142212,
+        ];
+        let certified_intercept_se = 890420.383607373;
+        let certified_coefficients = [
+            15.0618722713733,
+            -0.358191792925910E-01,
+            -2.02022980381683,
+            -1.03322686717359,
+            -0.511041056535807E-01,
+            1829.15146461355,
+        ];
+        let certified_intercept = -3482258.63459582;
+
+        for solver in [
+            LinearRegressionSolverName::QR,
+            LinearRegressionSolverName::SVD,
+        ] {
+            let lr = LinearRegression::fit(
+                &x,
+                &y,
+                LinearRegressionParameters::default().with_solver(solver.clone()),
+            )
+            .unwrap();
+            let summary = lr.summary(&x, &y).unwrap();
+            let rtol = 1e-6;
+
+            assert_eq!(summary.degrees_of_freedom(), 9);
+            assert_eq!(summary.standard_errors().len(), 6);
+            assert_eq!(summary.t_statistics().len(), 6);
+            let certified = certified_coefficients.iter().zip(certified_se.iter());
+            let computed = summary
+                .standard_errors()
+                .iter()
+                .zip(summary.t_statistics().iter());
+            for (j, ((&beta, &se), (&computed_se, &computed_t))) in
+                certified.zip(computed).enumerate()
+            {
+                assert_rel_eq(computed_se, se, rtol, &format!("{solver:?} se(B{})", j + 1));
+                assert_rel_eq(
+                    computed_t,
+                    beta / se,
+                    rtol,
+                    &format!("{solver:?} t(B{})", j + 1),
+                );
+            }
+            assert_rel_eq(
+                summary.intercept_standard_error(),
+                certified_intercept_se,
+                rtol,
+                &format!("{solver:?} se(B0)"),
+            );
+            assert_rel_eq(
+                summary.intercept_t_statistic(),
+                certified_intercept / certified_intercept_se,
+                rtol,
+                &format!("{solver:?} t(B0)"),
+            );
+            assert_rel_eq(
+                summary.residual_standard_error(),
+                304.854073561965,
+                rtol,
+                &format!("{solver:?} residual standard error"),
+            );
+            assert_rel_eq(
+                summary.r2(),
+                0.995479004577296,
+                rtol,
+                &format!("{solver:?} R^2"),
+            );
+            // Adjusted R^2 is derived from the certified R^2 with n = 16 and p = 6.
+            assert_rel_eq(
+                summary.adjusted_r2(),
+                1.0 - (1.0 - 0.995479004577296) * 15.0 / 9.0,
+                rtol,
+                &format!("{solver:?} adjusted R^2"),
+            );
+            assert_rel_eq(
+                summary.f_statistic(),
+                330.285339234588,
+                rtol,
+                &format!("{solver:?} F statistic"),
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn summary_matches_closed_form_simple_regression() {
         // With one feature, the statistics have closed forms:
         // se(b) = sigma / sqrt(Sxx), se(a) = sigma * sqrt(1/n + mean(x)^2 / Sxx) and F = t(b)^2.
