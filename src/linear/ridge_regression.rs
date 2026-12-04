@@ -440,6 +440,7 @@ impl<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linalg::basic::arrays::{Array, ArrayView1, ArrayView2};
     use crate::linalg::basic::matrix::DenseMatrix;
     use crate::metrics::mean_absolute_error;
 
@@ -516,6 +517,137 @@ mod tests {
         .unwrap();
 
         assert!(mean_absolute_error(&y_hat_svd, &y) < 2.0);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_fewer_rows_than_columns_solves_normal_equations() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1., 2., 0.5, 4.],
+            &[2., 1., 1.5, 0.],
+            &[4., 3., 2.5, 1.],
+        ])
+        .unwrap();
+        let y: Vec<f64> = vec![1., 3., 2.];
+        let alpha = 0.5;
+        let (n, p) = x.shape();
+
+        // Standardized X and centered y
+        let mean = x.mean_by(0);
+        let std = x.std_dev(0);
+        let y_mean = y.mean_by();
+        let z = |i: usize, j: usize| (*x.get((i, j)) - mean[j]) / std[j];
+
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            let lr = RidgeRegression::fit(
+                &x,
+                &y,
+                RidgeRegressionParameters {
+                    solver: solver.clone(),
+                    alpha,
+                    normalize: true,
+                },
+            )
+            .unwrap();
+            let w: Vec<f64> = (0..p)
+                .map(|j| *lr.coefficients().get((j, 0)) * std[j])
+                .collect();
+
+            for j in 0..p {
+                let lhs: f64 = (0..p)
+                    .map(|k| (0..n).map(|i| z(i, j) * z(i, k)).sum::<f64>() * w[k])
+                    .sum::<f64>()
+                    + alpha * w[j];
+                let rhs: f64 = (0..n).map(|i| z(i, j) * (y[i] - y_mean)).sum();
+                assert!((lhs - rhs).abs() < 1e-8, "{solver:?} column {j}");
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_rejects_underdetermined_system_without_penalty() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.]]).unwrap();
+        let y: Vec<f64> = vec![1., 2.];
+        for normalize in [true, false] {
+            let params = RidgeRegressionParameters {
+                solver: RidgeRegressionSolverName::Cholesky,
+                alpha: 0.,
+                normalize,
+            };
+            assert!(RidgeRegression::fit(&x, &y, params).is_err());
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_rejects_invalid_alpha() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.], &[4., 3.], &[5., 1.]]).unwrap();
+        let y: Vec<f64> = vec![1., 2., 3., 4.];
+        for alpha in [-1., f64::NAN, f64::INFINITY] {
+            let params = RidgeRegressionParameters {
+                solver: RidgeRegressionSolverName::Cholesky,
+                alpha,
+                normalize: true,
+            };
+            assert!(RidgeRegression::fit(&x, &y, params).is_err());
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_rejects_empty_x() {
+        let x = DenseMatrix::<f64>::new(0, 2, vec![], false).unwrap();
+        let y: Vec<f64> = vec![];
+        let params = RidgeRegressionParameters {
+            solver: RidgeRegressionSolverName::Cholesky,
+            alpha: 1.,
+            normalize: true,
+        };
+        assert!(RidgeRegression::fit(&x, &y, params).is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_constant_column_gets_zero_coefficient() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 7.], &[2., 7.], &[3., 7.], &[4., 7.]]).unwrap();
+        let y: Vec<f64> = vec![2., 4., 6., 8.];
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            let lr = RidgeRegression::fit(
+                &x,
+                &y,
+                RidgeRegressionParameters {
+                    solver,
+                    alpha: 0.1,
+                    normalize: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(*lr.coefficients().get((1, 0)), 0.);
+            assert!(f64::is_finite(*lr.intercept()));
+            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.5);
+        }
     }
 
     #[cfg_attr(
