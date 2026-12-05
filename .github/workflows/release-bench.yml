@@ -21,7 +21,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Checkout smartcore-benches (sibling directory, outside smartcore tree)
-        run: git clone --depth=1 https://github.com/smartcorelib/smartcore-benches.git ../smartcore-benches
+        id: checkout-benches
+        run: |
+          git clone --depth=1 https://github.com/smartcorelib/smartcore-benches.git ../smartcore-benches
+          echo "sha=$(git -C ../smartcore-benches rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -35,7 +38,7 @@ jobs:
           path: |
             ~/.cargo
             ../smartcore-benches/target
-          key: release-bench-${{ hashFiles('Cargo.toml', '../smartcore-benches/Cargo.toml') }}
+          key: release-bench-${{ hashFiles('Cargo.toml') }}-${{ steps.checkout-benches.outputs.sha }}
           restore-keys: release-bench-
 
       - name: Patch benches to use local smartcore
