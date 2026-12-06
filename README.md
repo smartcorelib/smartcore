@@ -150,6 +150,8 @@ without `..Default::default()` must add the field. Missing fields default to
 
 smartcore adopts a WASM/WASI-first posture in defaults to ease browser and embedded deployments. Some file-system operations are restricted in wasm targets; tests and IO utilities are structured to avoid unsupported calls where possible. Enable features like serde selectively to minimize footprint. Consult module-level docs and CHANGELOG for target-specific caveats.
 
+See the [browser WebAssembly guide](WASM.md) for a small `wasm-bindgen` wrapper that trains K-Means and returns cluster labels to JavaScript.
+
 ## Notebooks
 
 A curated set of Jupyter notebooks is available via the [companion repository to explore smartcore interactively](https://github.com/smartcorelib/smartcore-jupyter). To run locally, use EVCXR to enable Rust notebooks. This is the recommended path to quickly experiment with the smartcore API.
