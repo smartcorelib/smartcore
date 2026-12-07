@@ -17,10 +17,14 @@
 //! A smaller \\(\epsilon\\) makes the estimator more robust to outliers. The intercept \\(\beta_0\\) has no penalty.
 //! The scale \\(\sigma\\) is estimated together with the coefficients, thus it is not necessary to change \\(\epsilon\\) when \\(y\\) is multiplied by a constant.
 //!
-//! `smartcore` uses the limited-memory BFGS method to find the minimum. As in L-BFGS-B, a projection keeps \\(\sigma\\) above a small positive bound.
+//! `smartcore` uses [`LBFGS::optimize_bounded`](../../optimization/first_order/lbfgs/struct.LBFGS.html#method.optimize_bounded) to find the minimum.
+//! A bound keeps \\(\sigma\\) above a small positive value, as in scikit-learn.
 //! Before the optimization, \\(y\\) is centered and scaled, and the solution is transformed back. This does not change the solution.
 //! This formulation is the same as `HuberRegressor` in scikit-learn.
+//!
+//! Unlike [ridge regression](../ridge_regression/index.html) with `normalize`, the estimator does not center or scale \\(X\\).
 //! As in scikit-learn, scale the features of \\(X\\) when their values are large, because this makes the optimization converge faster.
+//! Use [`HuberRegressor::converged`] and [`HuberRegressor::n_iter`] to check the optimization.
 //!
 //! Example:
 //!
@@ -42,7 +46,9 @@
 //!
 //! let slope: f64 = *huber.coefficients().get((0, 0));
 //! assert!((slope - 2.0).abs() < 0.1);
+//! assert!((y_hat[9] - 21.0).abs() < 0.5);
 //! assert!(huber.outliers()[9]);
+//! assert!(huber.converged());
 //! ```
 //!
 //! ## References:
@@ -51,8 +57,8 @@
 //! * ["A robust hybrid of lasso and ridge regression", Owen A.B., 2007](https://artowen.su.domains/reports/hhu.pdf)
 //! * [scikit-learn `HuberRegressor`](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.HuberRegressor.html)
 //!
-//! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+use std::cmp::Ordering;
 use std::fmt::Debug;
 use std::marker::PhantomData;
 
@@ -65,6 +71,7 @@ use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 use crate::numbers::realnum::RealNumber;
+use crate::optimization::first_order::lbfgs::LBFGS;
 
 /// Huber regression parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -92,6 +99,8 @@ pub struct HuberRegressor<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX
     intercept: Option<TX>,
     scale: Option<TX>,
     outliers: Option<Vec<bool>>,
+    n_iter: usize,
+    converged: bool,
     _phantom_ty: PhantomData<TY>,
     _phantom_y: PhantomData<Y>,
 }
@@ -140,8 +149,13 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Par
     for HuberRegressor<TX, TY, X, Y>
 {
     fn eq(&self, other: &Self) -> bool {
-        self.intercept == other.intercept
-            && self.scale == other.scale
+        let close = |a: &Option<TX>, b: &Option<TX>| match (a, b) {
+            (Some(a), Some(b)) => (*a - *b).abs() <= TX::epsilon(),
+            (None, None) => true,
+            _ => false,
+        };
+        close(&self.intercept, &other.intercept)
+            && close(&self.scale, &other.scale)
             && self.outliers == other.outliers
             && self.coefficients().shape() == other.coefficients().shape()
             && self
@@ -161,6 +175,8 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             intercept: None,
             scale: None,
             outliers: None,
+            n_iter: 0,
+            converged: false,
             _phantom_ty: PhantomData,
             _phantom_y: PhantomData,
         }
@@ -189,12 +205,6 @@ struct HuberObjective<'a, T: FloatNumber + RealNumber, X: Array2<T>> {
     fit_intercept: bool,
 }
 
-fn dot<T: FloatNumber>(a: &[T], b: &[T]) -> T {
-    a.iter()
-        .zip(b.iter())
-        .fold(T::zero(), |acc, (&a_i, &b_i)| acc + a_i * b_i)
-}
-
 impl<T: FloatNumber + RealNumber, X: Array2<T>> HuberObjective<'_, T, X> {
     fn residual(&self, w: &[T], i: usize) -> T {
         let p = w.len() - 2;
@@ -205,26 +215,41 @@ impl<T: FloatNumber + RealNumber, X: Array2<T>> HuberObjective<'_, T, X> {
         r
     }
 
-    /// Returns the loss at `w` and writes its gradient to `g`.
-    fn loss_grad(&self, w: &[T], g: &mut [T]) -> T {
+    fn loss(&self, w: &[T]) -> T {
+        let p = w.len() - 2;
+        let sigma = w[p + 1];
+        let mut loss = T::zero();
+        for i in 0..self.y.len() {
+            let r = self.residual(w, i);
+            if r.abs() > self.epsilon * sigma {
+                loss += <T as RealNumber>::two() * self.epsilon * r.abs()
+                    - sigma * self.epsilon * self.epsilon;
+            } else {
+                loss += r * r / sigma;
+            }
+            loss += sigma;
+        }
+        for w_j in w.iter().take(p) {
+            loss += self.alpha * *w_j * *w_j;
+        }
+        loss
+    }
+
+    fn gradient(&self, w: &[T], g: &mut [T]) {
         let p = w.len() - 2;
         let sigma = w[p + 1];
         let two = <T as RealNumber>::two();
-        let mut loss = T::zero();
         g.iter_mut().for_each(|g_j| *g_j = T::zero());
         for i in 0..self.y.len() {
             let r = self.residual(w, i);
             // derivative of the loss for sample i with respect to its prediction
             let d = if r.abs() > self.epsilon * sigma {
-                loss += two * self.epsilon * r.abs() - sigma * self.epsilon * self.epsilon;
                 g[p + 1] += T::one() - self.epsilon * self.epsilon;
                 -two * self.epsilon * r.signum()
             } else {
-                loss += r * r / sigma;
                 g[p + 1] += T::one() - r * r / (sigma * sigma);
                 -two * r / sigma
             };
-            loss += sigma;
             for (j, g_j) in g.iter_mut().enumerate().take(p) {
                 *g_j += d * *self.x.get((i, j));
             }
@@ -233,130 +258,7 @@ impl<T: FloatNumber + RealNumber, X: Array2<T>> HuberObjective<'_, T, X> {
             }
         }
         for (g_j, &w_j) in g.iter_mut().zip(w.iter()).take(p) {
-            loss += self.alpha * w_j * w_j;
             *g_j += two * self.alpha * w_j;
-        }
-        loss
-    }
-
-    /// Minimizes the loss with L-BFGS, starting from `w`. As in L-BFGS-B, a
-    /// projection keeps the scale at or above `sigma_min`. The method stops when
-    /// the largest absolute value of the projected gradient is <= `tol`, when the
-    /// relative decrease of the loss is very small, or after `max_iter` iterations.
-    fn minimize(&self, w: &mut [T], sigma_min: T, max_iter: usize, tol: T) {
-        let k = w.len();
-        let memory = 10;
-        let c1 = T::from_f64(1e-4).unwrap();
-        let half = T::from_f64(0.5).unwrap();
-        // the default of scipy L-BFGS-B, but not less than 100 times the precision of T
-        let ftol = T::from_f64(f64::EPSILON * 1e7)
-            .unwrap()
-            .max(T::epsilon() * T::from_f64(100.0).unwrap());
-
-        let mut g = vec![T::zero(); k];
-        let mut loss = self.loss_grad(w, &mut g);
-        let mut w_new = w.to_vec();
-        let mut g_new = g.clone();
-        let mut d = g.clone();
-        let mut s_history: Vec<Vec<T>> = Vec::with_capacity(memory);
-        let mut y_history: Vec<Vec<T>> = Vec::with_capacity(memory);
-        let mut rho_history: Vec<T> = Vec::with_capacity(memory);
-        let mut a = vec![T::zero(); memory];
-
-        for _ in 0..max_iter {
-            // the bound on sigma is active when the gradient pushes sigma below it
-            let active = w[k - 1] <= sigma_min && g[k - 1] > T::zero();
-            d.copy_from_slice(&g);
-            if active {
-                d[k - 1] = T::zero();
-            }
-            let pg_max = d.iter().fold(T::zero(), |acc, d_j| acc.max(d_j.abs()));
-            if pg_max <= tol {
-                break;
-            }
-
-            // two-loop recursion
-            for i in (0..s_history.len()).rev() {
-                a[i] = rho_history[i] * dot(&s_history[i], &d);
-                for (d_j, &y_j) in d.iter_mut().zip(y_history[i].iter()) {
-                    *d_j -= a[i] * y_j;
-                }
-            }
-            let gamma = match (s_history.last(), y_history.last()) {
-                (Some(s), Some(y)) => dot(s, y) / dot(y, y),
-                _ => T::one() / pg_max,
-            };
-            d.iter_mut().for_each(|d_j| *d_j *= -gamma);
-            for i in 0..s_history.len() {
-                let b = rho_history[i] * dot(&y_history[i], &d);
-                for (d_j, &s_j) in d.iter_mut().zip(s_history[i].iter()) {
-                    *d_j -= (a[i] + b) * s_j;
-                }
-            }
-            if active {
-                d[k - 1] = T::zero();
-            }
-            if dot(&g, &d) >= T::zero() {
-                // not a descent direction, restart from the steepest descent
-                s_history.clear();
-                y_history.clear();
-                rho_history.clear();
-                for (d_j, &g_j) in d.iter_mut().zip(g.iter()) {
-                    *d_j = -g_j / pg_max;
-                }
-                if active {
-                    d[k - 1] = T::zero();
-                }
-            }
-
-            // projected backtracking line search
-            let mut t = T::one();
-            let mut step_found = false;
-            let mut converged = false;
-            for _ in 0..60 {
-                for ((w_new_j, &w_j), &d_j) in w_new.iter_mut().zip(w.iter()).zip(d.iter()) {
-                    *w_new_j = w_j + t * d_j;
-                }
-                w_new[k - 1] = w_new[k - 1].max(sigma_min);
-                let loss_new = self.loss_grad(&w_new, &mut g_new);
-                let decrease = w_new
-                    .iter()
-                    .zip(w.iter())
-                    .zip(g.iter())
-                    .fold(T::zero(), |acc, ((&w_new_j, &w_j), &g_j)| {
-                        acc + g_j * (w_new_j - w_j)
-                    });
-                if loss_new <= loss + c1 * decrease {
-                    let max_loss = loss.abs().max(loss_new.abs()).max(T::one());
-                    converged = loss - loss_new <= ftol * max_loss;
-                    loss = loss_new;
-                    step_found = true;
-                    break;
-                }
-                t *= half;
-            }
-            if !step_found {
-                break;
-            }
-
-            let s: Vec<T> = w_new.iter().zip(w.iter()).map(|(&u, &v)| u - v).collect();
-            let y: Vec<T> = g_new.iter().zip(g.iter()).map(|(&u, &v)| u - v).collect();
-            w.copy_from_slice(&w_new);
-            g.copy_from_slice(&g_new);
-            if converged {
-                break;
-            }
-            let sy = dot(&s, &y);
-            if sy > T::epsilon() * dot(&y, &y) {
-                if s_history.len() == memory {
-                    s_history.remove(0);
-                    y_history.remove(0);
-                    rho_history.remove(0);
-                }
-                rho_history.push(T::one() / sy);
-                s_history.push(s);
-                y_history.push(y);
-            }
         }
     }
 }
@@ -414,8 +316,10 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
         // thus the solution is the same. This makes the start point and the bound on
         // sigma independent of the units of y.
         let y_shift = if parameters.fit_intercept {
+            // The values are finite, so the order is total. For an even n this is the
+            // upper median. Any shift gives the same solution, it only moves the start point.
             let mut sorted = y.clone();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            sorted.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
             sorted[n / 2]
         } else {
             TX::zero()
@@ -437,10 +341,24 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             fit_intercept: parameters.fit_intercept,
         };
 
-        let mut w = vec![TX::zero(); p + 2];
-        w[p + 1] = TX::one();
-        let sigma_min = TX::epsilon() * TX::from_f64(10.0).unwrap();
-        objective.minimize(&mut w, sigma_min, parameters.max_iter, parameters.tol);
+        let f = |w: &Vec<TX>| -> TX { objective.loss(w) };
+        let df = |g: &mut Vec<TX>, w: &Vec<TX>| objective.gradient(w, g);
+
+        let mut w0 = vec![TX::zero(); p + 2];
+        w0[p + 1] = TX::one();
+        let mut lower = vec![TX::neg_infinity(); p + 2];
+        lower[p + 1] = TX::epsilon() * TX::from_f64(10.0).unwrap();
+        let upper = vec![TX::infinity(); p + 2];
+
+        let optimizer = LBFGS {
+            max_iter: parameters.max_iter,
+            g_atol: parameters.tol.to_f64().unwrap(),
+            // the default of scipy L-BFGS-B, but not less than 100 times the precision of TX
+            f_reltol: (f64::EPSILON * 1e7).max(TX::epsilon().to_f64().unwrap() * 100.0),
+            ..Default::default()
+        };
+        let result = optimizer.optimize_bounded(&f, &df, &w0, &lower, &upper);
+        let w = result.x;
 
         // |r_i| > epsilon * sigma does not change when y is shifted and scaled
         let outliers = (0..n)
@@ -463,6 +381,8 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             intercept: Some(intercept),
             scale: Some(w[p + 1] * y_scale),
             outliers: Some(outliers),
+            n_iter: result.iterations,
+            converged: result.converged,
             _phantom_ty: PhantomData,
             _phantom_y: PhantomData,
         })
@@ -506,6 +426,17 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
     /// Get the training samples whose absolute residual is greater than `epsilon * scale`
     pub fn outliers(&self) -> &Vec<bool> {
         self.outliers.as_ref().unwrap()
+    }
+
+    /// Get the number of iterations of the optimization
+    pub fn n_iter(&self) -> usize {
+        self.n_iter
+    }
+
+    /// Return true if the optimization met a stop criterion before `max_iter` iterations.
+    /// If it is false, increase `max_iter` or scale the features of `X`.
+    pub fn converged(&self) -> bool {
+        self.converged
     }
 }
 
@@ -641,10 +572,10 @@ mod tests {
         let y: Vec<f32> = y.iter().map(|&v| v as f32).collect();
         let huber = HuberRegressor::fit(&x, &y, Default::default()).unwrap();
         for (j, c) in [1.97197117, -1.02738418].iter().enumerate() {
-            assert!((huber.coefficients().get((j, 0)) - c).abs() < 1e-3);
+            assert!((f64::from(*huber.coefficients().get((j, 0))) - c).abs() < 1e-3);
         }
-        assert!((huber.intercept() - 3.41133471).abs() < 1e-3);
-        assert!((huber.scale() - 0.22569726).abs() < 1e-3);
+        assert!((f64::from(*huber.intercept()) - 3.41133471).abs() < 1e-3);
+        assert!((f64::from(*huber.scale()) - 0.22569726).abs() < 1e-3);
     }
 
     #[cfg_attr(
@@ -823,6 +754,127 @@ mod tests {
             fit_data(&x, &y_inf),
             Failed::fit("y should contain only finite values")
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn huber_objective_not_worse_than_sklearn() {
+        let (x, y) = data_with_outliers();
+        let huber = HuberRegressor::fit(&x, &y, Default::default()).unwrap();
+        let objective = HuberObjective {
+            x: &x,
+            y: &y,
+            epsilon: 1.35,
+            alpha: 1e-4,
+            fit_intercept: true,
+        };
+        let w = [
+            *huber.coefficients().get((0, 0)),
+            *huber.coefficients().get((1, 0)),
+            *huber.intercept(),
+            *huber.scale(),
+        ];
+        let w_sklearn = [1.97197117, -1.02738418, 3.41133471, 0.22569726];
+        let loss_sklearn = objective.loss(&w_sklearn);
+        assert!(objective.loss(&w) <= loss_sklearn + 1e-9 * loss_sklearn);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn huber_more_features_than_samples() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 2.0, 0.5, 3.0, 1.5, 2.5],
+            &[2.0, 0.5, 1.0, 1.0, 3.0, 0.5],
+            &[0.5, 1.5, 2.5, 2.0, 0.5, 1.0],
+            &[3.0, 1.0, 1.5, 0.5, 2.0, 3.0],
+            &[1.5, 2.5, 3.0, 1.5, 1.0, 2.0],
+        ])
+        .unwrap();
+        let y = vec![4.0, 2.5, 3.5, 6.0, 5.0];
+        let huber = assert_fit(
+            &x,
+            &y,
+            HuberRegressorParameters::default().with_alpha(10.0),
+            &[
+                0.21621223,
+                0.14871091,
+                0.14291992,
+                -0.12745352,
+                -0.10600472,
+                0.4032418,
+            ],
+            3.01007313,
+            0.39997329,
+        );
+        assert!(huber.converged());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn huber_collinear_features() {
+        let (x, y) = data_with_outliers();
+        // the second column is two times the first column
+        let x_collinear = DenseMatrix::from_iterator(
+            (0..20).flat_map(|i| [*x.get((i, 0)), 2.0 * x.get((i, 0)), *x.get((i, 1))]),
+            20,
+            3,
+            0,
+        );
+        let parameters = HuberRegressorParameters::default().with_alpha(0.0);
+        let huber = HuberRegressor::fit(&x, &y, parameters.clone()).unwrap();
+        let huber_collinear = HuberRegressor::fit(&x_collinear, &y, parameters).unwrap();
+        assert!(huber_collinear.converged());
+
+        let y_hat = huber.predict(&x).unwrap();
+        let y_hat_collinear = huber_collinear.predict(&x_collinear).unwrap();
+        for (a, b) in y_hat.iter().zip(y_hat_collinear.iter()) {
+            assert!((a - b).abs() < 1e-4);
+        }
+        assert!((huber.scale() - huber_collinear.scale()).abs() < 1e-4);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn huber_constant_y() {
+        let (x, _) = data();
+        let y = vec![5.0; 20];
+        let huber = HuberRegressor::fit(&x, &y, Default::default()).unwrap();
+        assert!(huber.converged());
+        assert!(huber.coefficients().get((0, 0)).abs() < 1e-8);
+        assert!(huber.coefficients().get((1, 0)).abs() < 1e-8);
+        assert!((huber.intercept() - 5.0).abs() < 1e-8);
+        assert!(*huber.scale() > 0.0 && *huber.scale() < 1e-8);
+        assert!(huber.outliers().iter().all(|&o| !o));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn huber_max_iter() {
+        let (x, y) = data_with_outliers();
+        let huber =
+            HuberRegressor::fit(&x, &y, HuberRegressorParameters::default().with_max_iter(1))
+                .unwrap();
+        assert!(!huber.converged());
+        assert_eq!(huber.n_iter(), 1);
+
+        let huber = HuberRegressor::fit(&x, &y, Default::default()).unwrap();
+        assert!(huber.converged());
+        assert!(huber.n_iter() > 1 && huber.n_iter() < 100);
     }
 
     #[cfg_attr(

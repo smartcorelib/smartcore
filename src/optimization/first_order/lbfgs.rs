@@ -257,6 +257,195 @@ impl<T: FloatNumber + RealNumber> FirstOrderOptimizer<T> for LBFGS {
             x: state.x,
             f_x: state.x_f,
             iterations: state.iteration,
+            converged,
+        }
+    }
+}
+
+impl LBFGS {
+    /// Minimizes `f` with the box constraint `lower <= x <= upper`, element by element.
+    /// Use infinite values in `lower` and `upper` for unbounded elements.
+    ///
+    /// This is a projected L-BFGS method. The step is projected onto the box, and an element
+    /// that is on a bound with a gradient that points out of the box is fixed for that iteration.
+    /// The step length is found with Armijo backtracking along the projected path,
+    /// and a correction pair is stored only when it has positive curvature.
+    ///
+    /// The method uses `max_iter`, `m`, `g_atol` and `f_reltol`. It stops when the largest
+    /// absolute value of the projected gradient is <= `g_atol`, or when the relative decrease
+    /// of `f` in one iteration is <= `f_reltol`. In these two cases `converged` is true.
+    /// It also stops after `max_iter` iterations, or when the line search does not find a
+    /// smaller value of `f`. In these two cases `converged` is false.
+    ///
+    /// ```
+    /// use smartcore::optimization::first_order::lbfgs::LBFGS;
+    ///
+    /// // minimize (x0 - 3)^2 + (x1 + 1)^2 with x0 <= 1 and x1 >= 0
+    /// let f = |x: &Vec<f64>| (x[0] - 3.0).powi(2) + (x[1] + 1.0).powi(2);
+    /// let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+    ///     g[0] = 2.0 * (x[0] - 3.0);
+    ///     g[1] = 2.0 * (x[1] + 1.0);
+    /// };
+    /// let lower = vec![f64::NEG_INFINITY, 0.0];
+    /// let upper = vec![1.0, f64::INFINITY];
+    /// let result = LBFGS::default().optimize_bounded(&f, &df, &vec![0.0, 0.5], &lower, &upper);
+    /// assert!(result.converged);
+    /// assert!((result.x[0] - 1.0).abs() < 1e-8);
+    /// assert!(result.x[1].abs() < 1e-8);
+    /// ```
+    pub fn optimize_bounded<T: FloatNumber + RealNumber, X: Array1<T>>(
+        &self,
+        f: &F<'_, T, X>,
+        df: &DF<'_, X>,
+        x0: &X,
+        lower: &X,
+        upper: &X,
+    ) -> OptimizerResult<T, X> {
+        let n = x0.shape();
+        let c1 = T::from_f64(1e-4).unwrap();
+        let half = T::from_f64(0.5).unwrap();
+        let g_atol = T::from_f64(self.g_atol).unwrap();
+        let f_reltol = T::from_f64(self.f_reltol).unwrap();
+        let project = |x: &mut X| {
+            for i in 0..n {
+                let v = x.get(i).max(*lower.get(i)).min(*upper.get(i));
+                x.set(i, v);
+            }
+        };
+
+        let mut x = x0.clone();
+        project(&mut x);
+        let mut x_f = f(&x);
+        let mut g = x.clone();
+        df(&mut g, &x);
+        let mut x_new = x.clone();
+        let mut g_new = x.clone();
+        let mut d = x.clone();
+
+        // correction pairs in a ring buffer, the oldest pair is at `start`
+        let mut s_history = vec![x.clone(); self.m];
+        let mut y_history = vec![x.clone(); self.m];
+        let mut rho = vec![T::zero(); self.m];
+        let mut a = vec![T::zero(); self.m];
+        let (mut start, mut stored) = (0, 0);
+
+        let mut iterations = 0;
+        let mut converged = false;
+
+        while iterations < self.max_iter {
+            let is_fixed = |x: &X, g: &X, i: usize| {
+                (*x.get(i) <= *lower.get(i) && *g.get(i) > T::zero())
+                    || (*x.get(i) >= *upper.get(i) && *g.get(i) < T::zero())
+            };
+            let mut pg_max = T::zero();
+            for i in 0..n {
+                let pg_i = if is_fixed(&x, &g, i) {
+                    T::zero()
+                } else {
+                    *g.get(i)
+                };
+                d.set(i, pg_i);
+                pg_max = pg_max.max(pg_i.abs());
+            }
+            if pg_max <= g_atol {
+                converged = true;
+                break;
+            }
+            iterations += 1;
+
+            // two-loop recursion on the projected gradient
+            for k in (0..stored).rev() {
+                let j = (start + k) % self.m;
+                a[j] = rho[j] * s_history[j].dot(&d);
+                d.sub_mut(&y_history[j].mul_scalar(a[j]));
+            }
+            let gamma = if stored > 0 {
+                let j = (start + stored - 1) % self.m;
+                T::one() / (rho[j] * y_history[j].dot(&y_history[j]))
+            } else {
+                T::one() / pg_max
+            };
+            d.mul_scalar_mut(gamma);
+            for k in 0..stored {
+                let j = (start + k) % self.m;
+                let b = rho[j] * y_history[j].dot(&d);
+                d.add_mut(&s_history[j].mul_scalar(a[j] - b));
+            }
+            d.mul_scalar_mut(-T::one());
+            for i in 0..n {
+                if is_fixed(&x, &g, i) {
+                    d.set(i, T::zero());
+                }
+            }
+            if g.dot(&d) >= T::zero() {
+                // not a descent direction, restart from the steepest descent
+                stored = 0;
+                for i in 0..n {
+                    let d_i = if is_fixed(&x, &g, i) {
+                        T::zero()
+                    } else {
+                        -*g.get(i) / pg_max
+                    };
+                    d.set(i, d_i);
+                }
+            }
+
+            // Armijo backtracking along the projected path
+            let mut t = T::one();
+            let mut f_new = None;
+            for _ in 0..60 {
+                x_new.copy_from(&x);
+                x_new.add_mut(&d.mul_scalar(t));
+                project(&mut x_new);
+                let f_t = f(&x_new);
+                let mut decrease = T::zero();
+                for i in 0..n {
+                    decrease += *g.get(i) * (*x_new.get(i) - *x.get(i));
+                }
+                if f_t <= x_f + c1 * decrease {
+                    f_new = Some(f_t);
+                    break;
+                }
+                t *= half;
+            }
+            let Some(f_new) = f_new else {
+                break;
+            };
+            df(&mut g_new, &x_new);
+
+            let f_scale = x_f.abs().max(f_new.abs()).max(T::one());
+            let f_converged = x_f - f_new <= f_reltol * f_scale;
+
+            // store the new correction pair, it replaces the oldest when the buffer is full
+            let j = (start + stored) % self.m;
+            s_history[j].copy_from(&x_new);
+            s_history[j].sub_mut(&x);
+            y_history[j].copy_from(&g_new);
+            y_history[j].sub_mut(&g);
+            let sy = s_history[j].dot(&y_history[j]);
+            if sy > T::epsilon() * y_history[j].dot(&y_history[j]) {
+                rho[j] = T::one() / sy;
+                if stored < self.m {
+                    stored += 1;
+                } else {
+                    start = (start + 1) % self.m;
+                }
+            }
+
+            x.copy_from(&x_new);
+            g.copy_from(&g_new);
+            x_f = f_new;
+            if f_converged {
+                converged = true;
+                break;
+            }
+        }
+
+        OptimizerResult {
+            x,
+            f_x: x_f,
+            iterations,
+            converged,
         }
     }
 }
@@ -292,5 +481,76 @@ mod tests {
         assert!((result.x[0] - 1.0).abs() < 1e-8);
         assert!((result.x[1] - 1.0).abs() < 1e-8);
         assert!(result.iterations <= 24);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_bounded_inactive_bounds() {
+        let x0 = vec![0., 0.];
+        let f = |x: &Vec<f64>| (1.0 - x[0]).powf(2.) + 100.0 * (x[1] - x[0].powf(2.)).powf(2.);
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            g[0] = -2. * (1. - x[0]) - 400. * (x[1] - x[0].powf(2.)) * x[0];
+            g[1] = 200. * (x[1] - x[0].powf(2.));
+        };
+        let lower = vec![-5., -5.];
+        let upper = vec![5., 5.];
+        let optimizer = LBFGS {
+            g_atol: 1e-10,
+            ..Default::default()
+        };
+        let result = optimizer.optimize_bounded(&f, &df, &x0, &lower, &upper);
+        assert!(result.converged);
+        assert!((result.x[0] - 1.0).abs() < 1e-6);
+        assert!((result.x[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_bounded_active_bounds() {
+        // the unconstrained minimum is outside the box
+        let f = |x: &Vec<f64>| {
+            (x[0] - 3.).powi(2) + (x[1] + 1.).powi(2) + (x[2] - 2.).powi(2) + x[0] * x[1]
+        };
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            g[0] = 2. * (x[0] - 3.) + x[1];
+            g[1] = 2. * (x[1] + 1.) + x[0];
+            g[2] = 2. * (x[2] - 2.);
+        };
+        let lower = vec![f64::NEG_INFINITY, 0., f64::NEG_INFINITY];
+        let upper = vec![1., f64::INFINITY, f64::INFINITY];
+        let x0 = vec![5., 5., 5.];
+        let result = LBFGS::default().optimize_bounded(&f, &df, &x0, &lower, &upper);
+        assert!(result.converged);
+        assert!((result.x[0] - 1.).abs() < 1e-8);
+        assert!(result.x[1].abs() < 1e-8);
+        assert!((result.x[2] - 2.).abs() < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_bounded_max_iter() {
+        let f = |x: &Vec<f64>| (1.0 - x[0]).powf(2.) + 100.0 * (x[1] - x[0].powf(2.)).powf(2.);
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            g[0] = -2. * (1. - x[0]) - 400. * (x[1] - x[0].powf(2.)) * x[0];
+            g[1] = 200. * (x[1] - x[0].powf(2.));
+        };
+        let bound = vec![f64::INFINITY; 2];
+        let lower = vec![f64::NEG_INFINITY; 2];
+        let optimizer = LBFGS {
+            max_iter: 2,
+            ..Default::default()
+        };
+        let result = optimizer.optimize_bounded(&f, &df, &vec![0., 0.], &lower, &bound);
+        assert!(!result.converged);
+        assert_eq!(result.iterations, 2);
     }
 }

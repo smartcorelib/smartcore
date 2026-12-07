@@ -32,4 +32,6 @@ pub struct OptimizerResult<T: FloatNumber, X: Array1<T>> {
     pub f_x: T,
     /// number of iterations
     pub iterations: usize,
+    /// true if a convergence criterion was met before the iteration limit
+    pub converged: bool,
 }
