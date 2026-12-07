@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
 
 ### Changed
-- `optimization`: `OptimizerResult` has a new public field `converged`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
+- `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ## [0.8.0] - 2026-12-05
 

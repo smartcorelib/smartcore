@@ -433,7 +433,9 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
         self.n_iter
     }
 
-    /// Return true if the optimization met a stop criterion before `max_iter` iterations.
+    /// Return true if the optimizer met its stop criterion in `max_iter` iterations or less.
+    /// Return false if the optimizer did `max_iter` iterations without convergence,
+    /// or if the line search did not find a smaller loss.
     /// If it is false, increase `max_iter` or scale the features of `X`.
     pub fn converged(&self) -> bool {
         self.converged

@@ -262,9 +262,66 @@ impl<T: FloatNumber + RealNumber> FirstOrderOptimizer<T> for LBFGS {
     }
 }
 
+/// Correction pairs `(s, y)` of [`LBFGS::optimize_bounded`] in a ring buffer.
+/// The oldest pair is at `start`.
+struct CorrectionPairs<T: FloatNumber, X: Array1<T>> {
+    s: Vec<X>,
+    y: Vec<X>,
+    rho: Vec<T>,
+    start: usize,
+    stored: usize,
+}
+
+impl<T: FloatNumber + RealNumber, X: Array1<T>> CorrectionPairs<T, X> {
+    fn new(x: &X, m: usize) -> Self {
+        CorrectionPairs {
+            s: vec![x.clone(); m],
+            y: vec![x.clone(); m],
+            rho: vec![T::zero(); m],
+            start: 0,
+            stored: 0,
+        }
+    }
+
+    /// Index of the `k`-th oldest stored pair.
+    fn index(&self, k: usize) -> usize {
+        (self.start + k) % self.s.len()
+    }
+
+    /// Stores the pair if `s^T y` is positive. When the buffer is full, the pair replaces
+    /// the oldest pair. A rejected pair does not change the buffer. Returns true if the
+    /// pair is stored.
+    fn push(&mut self, s: &X, y: &X) -> bool {
+        let m = self.s.len();
+        let sy = s.dot(y);
+        // false also when sy or y^T y is NaN
+        let positive_curvature = sy > T::epsilon() * y.dot(y);
+        if m == 0 || !positive_curvature {
+            return false;
+        }
+        let j = (self.start + self.stored) % m;
+        self.s[j].copy_from(s);
+        self.y[j].copy_from(y);
+        self.rho[j] = T::one() / sy;
+        if self.stored < m {
+            self.stored += 1;
+        } else {
+            self.start = (self.start + 1) % m;
+        }
+        true
+    }
+
+    fn clear(&mut self) {
+        self.start = 0;
+        self.stored = 0;
+    }
+}
+
 impl LBFGS {
     /// Minimizes `f` with the box constraint `lower <= x <= upper`, element by element.
     /// Use infinite values in `lower` and `upper` for unbounded elements.
+    /// `lower` and `upper` must have the same length as `x0`, must not contain NaN,
+    /// and `lower[i] <= upper[i]` must be true for all `i`. Debug builds check these conditions.
     ///
     /// This is a projected L-BFGS method. The step is projected onto the box, and an element
     /// that is on a bound with a gradient that points out of the box is fixed for that iteration.
@@ -273,9 +330,15 @@ impl LBFGS {
     ///
     /// The method uses `max_iter`, `m`, `g_atol` and `f_reltol`. It stops when the largest
     /// absolute value of the projected gradient is <= `g_atol`, or when the relative decrease
-    /// of `f` in one iteration is <= `f_reltol`. In these two cases `converged` is true.
+    /// of `f` in one iteration is <= `f_reltol`. In these two cases `converged` is true,
+    /// also when this occurs in iteration `max_iter`.
     /// It also stops after `max_iter` iterations, or when the line search does not find a
     /// smaller value of `f`. In these two cases `converged` is false.
+    ///
+    /// `LBFGS::default()` sets `f_reltol` to 0. With this value, the second criterion stops
+    /// the method only when `f` does not decrease in an iteration, thus the method usually
+    /// stops on the projected gradient. To stop on a small relative decrease of `f`,
+    /// set `f_reltol`, for example to `2.2e-9`, the default of scipy L-BFGS-B.
     ///
     /// ```
     /// use smartcore::optimization::first_order::lbfgs::LBFGS;
@@ -302,6 +365,16 @@ impl LBFGS {
         upper: &X,
     ) -> OptimizerResult<T, X> {
         let n = x0.shape();
+        debug_assert_eq!(lower.shape(), n, "lower should have the same length as x0");
+        debug_assert_eq!(upper.shape(), n, "upper should have the same length as x0");
+        debug_assert!(
+            (0..n).all(|i| {
+                let (l, u) = (*lower.get(i), *upper.get(i));
+                !l.is_nan() && !u.is_nan() && l <= u
+            }),
+            "bounds should not be NaN and lower should be <= upper"
+        );
+
         let c1 = T::from_f64(1e-4).unwrap();
         let half = T::from_f64(0.5).unwrap();
         let g_atol = T::from_f64(self.g_atol).unwrap();
@@ -312,6 +385,31 @@ impl LBFGS {
                 x.set(i, v);
             }
         };
+        // v = v + alpha * u, without a new allocation
+        let axpy = |v: &mut X, alpha: T, u: &X| {
+            for i in 0..n {
+                v.set(i, *v.get(i) + alpha * *u.get(i));
+            }
+        };
+        // true if element i is on a bound and the gradient points out of the box
+        let is_fixed = |x: &X, g: &X, i: usize| {
+            (*x.get(i) <= *lower.get(i) && *g.get(i) > T::zero())
+                || (*x.get(i) >= *upper.get(i) && *g.get(i) < T::zero())
+        };
+        // writes the projected gradient to pg and returns its largest absolute value
+        let projected_gradient = |x: &X, g: &X, pg: &mut X| {
+            let mut pg_max = T::zero();
+            for i in 0..n {
+                let pg_i = if is_fixed(x, g, i) {
+                    T::zero()
+                } else {
+                    *g.get(i)
+                };
+                pg.set(i, pg_i);
+                pg_max = pg_max.max(pg_i.abs());
+            }
+            pg_max
+        };
 
         let mut x = x0.clone();
         project(&mut x);
@@ -320,56 +418,36 @@ impl LBFGS {
         df(&mut g, &x);
         let mut x_new = x.clone();
         let mut g_new = x.clone();
+        let mut s_new = x.clone();
+        let mut y_new = x.clone();
         let mut d = x.clone();
-
-        // correction pairs in a ring buffer, the oldest pair is at `start`
-        let mut s_history = vec![x.clone(); self.m];
-        let mut y_history = vec![x.clone(); self.m];
-        let mut rho = vec![T::zero(); self.m];
+        let mut pairs = CorrectionPairs::new(&x, self.m);
         let mut a = vec![T::zero(); self.m];
-        let (mut start, mut stored) = (0, 0);
 
         let mut iterations = 0;
-        let mut converged = false;
+        let mut pg_max = projected_gradient(&x, &g, &mut d);
+        let mut converged = pg_max <= g_atol;
 
-        while iterations < self.max_iter {
-            let is_fixed = |x: &X, g: &X, i: usize| {
-                (*x.get(i) <= *lower.get(i) && *g.get(i) > T::zero())
-                    || (*x.get(i) >= *upper.get(i) && *g.get(i) < T::zero())
-            };
-            let mut pg_max = T::zero();
-            for i in 0..n {
-                let pg_i = if is_fixed(&x, &g, i) {
-                    T::zero()
-                } else {
-                    *g.get(i)
-                };
-                d.set(i, pg_i);
-                pg_max = pg_max.max(pg_i.abs());
-            }
-            if pg_max <= g_atol {
-                converged = true;
-                break;
-            }
+        while !converged && iterations < self.max_iter {
             iterations += 1;
 
-            // two-loop recursion on the projected gradient
-            for k in (0..stored).rev() {
-                let j = (start + k) % self.m;
-                a[j] = rho[j] * s_history[j].dot(&d);
-                d.sub_mut(&y_history[j].mul_scalar(a[j]));
+            // two-loop recursion on the projected gradient, which is in d
+            for k in (0..pairs.stored).rev() {
+                let j = pairs.index(k);
+                a[j] = pairs.rho[j] * pairs.s[j].dot(&d);
+                axpy(&mut d, -a[j], &pairs.y[j]);
             }
-            let gamma = if stored > 0 {
-                let j = (start + stored - 1) % self.m;
-                T::one() / (rho[j] * y_history[j].dot(&y_history[j]))
+            let gamma = if pairs.stored > 0 {
+                let j = pairs.index(pairs.stored - 1);
+                T::one() / (pairs.rho[j] * pairs.y[j].dot(&pairs.y[j]))
             } else {
                 T::one() / pg_max
             };
             d.mul_scalar_mut(gamma);
-            for k in 0..stored {
-                let j = (start + k) % self.m;
-                let b = rho[j] * y_history[j].dot(&d);
-                d.add_mut(&s_history[j].mul_scalar(a[j] - b));
+            for k in 0..pairs.stored {
+                let j = pairs.index(k);
+                let b = pairs.rho[j] * pairs.y[j].dot(&d);
+                axpy(&mut d, a[j] - b, &pairs.s[j]);
             }
             d.mul_scalar_mut(-T::one());
             for i in 0..n {
@@ -379,15 +457,9 @@ impl LBFGS {
             }
             if g.dot(&d) >= T::zero() {
                 // not a descent direction, restart from the steepest descent
-                stored = 0;
-                for i in 0..n {
-                    let d_i = if is_fixed(&x, &g, i) {
-                        T::zero()
-                    } else {
-                        -*g.get(i) / pg_max
-                    };
-                    d.set(i, d_i);
-                }
+                pairs.clear();
+                projected_gradient(&x, &g, &mut d);
+                d.mul_scalar_mut(-T::one() / pg_max);
             }
 
             // Armijo backtracking along the projected path
@@ -395,7 +467,7 @@ impl LBFGS {
             let mut f_new = None;
             for _ in 0..60 {
                 x_new.copy_from(&x);
-                x_new.add_mut(&d.mul_scalar(t));
+                axpy(&mut x_new, t, &d);
                 project(&mut x_new);
                 let f_t = f(&x_new);
                 let mut decrease = T::zero();
@@ -416,29 +488,17 @@ impl LBFGS {
             let f_scale = x_f.abs().max(f_new.abs()).max(T::one());
             let f_converged = x_f - f_new <= f_reltol * f_scale;
 
-            // store the new correction pair, it replaces the oldest when the buffer is full
-            let j = (start + stored) % self.m;
-            s_history[j].copy_from(&x_new);
-            s_history[j].sub_mut(&x);
-            y_history[j].copy_from(&g_new);
-            y_history[j].sub_mut(&g);
-            let sy = s_history[j].dot(&y_history[j]);
-            if sy > T::epsilon() * y_history[j].dot(&y_history[j]) {
-                rho[j] = T::one() / sy;
-                if stored < self.m {
-                    stored += 1;
-                } else {
-                    start = (start + 1) % self.m;
-                }
-            }
+            s_new.copy_from(&x_new);
+            s_new.sub_mut(&x);
+            y_new.copy_from(&g_new);
+            y_new.sub_mut(&g);
+            pairs.push(&s_new, &y_new);
 
             x.copy_from(&x_new);
             g.copy_from(&g_new);
             x_f = f_new;
-            if f_converged {
-                converged = true;
-                break;
-            }
+            pg_max = projected_gradient(&x, &g, &mut d);
+            converged = f_converged || pg_max <= g_atol;
         }
 
         OptimizerResult {
@@ -552,5 +612,81 @@ mod tests {
         let result = optimizer.optimize_bounded(&f, &df, &vec![0., 0.], &lower, &bound);
         assert!(!result.converged);
         assert_eq!(result.iterations, 2);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_bounded_converged_on_last_iteration() {
+        let f = |x: &Vec<f64>| (x[0] - 1.).powi(2) + 10. * (x[1] + 2.).powi(2);
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            g[0] = 2. * (x[0] - 1.);
+            g[1] = 20. * (x[1] + 2.);
+        };
+        let lower = vec![f64::NEG_INFINITY; 2];
+        let upper = vec![f64::INFINITY; 2];
+        let result = LBFGS::default().optimize_bounded(&f, &df, &vec![0., 0.], &lower, &upper);
+        assert!(result.converged);
+        assert!(result.iterations > 1);
+
+        let optimizer = LBFGS {
+            max_iter: result.iterations,
+            ..Default::default()
+        };
+        let last = optimizer.optimize_bounded(&f, &df, &vec![0., 0.], &lower, &upper);
+        assert!(last.converged);
+        assert_eq!(last.iterations, result.iterations);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn correction_pairs_reject_with_full_buffer() {
+        let mut pairs: CorrectionPairs<f64, Vec<f64>> = CorrectionPairs::new(&vec![0., 0.], 2);
+        assert!(pairs.push(&vec![1., 0.], &vec![2., 0.]));
+        assert!(pairs.push(&vec![0., 1.], &vec![0., 3.]));
+        assert_eq!(pairs.stored, 2);
+
+        // negative curvature, the buffer must not change
+        assert!(!pairs.push(&vec![1., 1.], &vec![-1., -1.]));
+        assert_eq!(pairs.stored, 2);
+        let oldest = pairs.index(0);
+        assert_eq!(pairs.s[oldest], vec![1., 0.]);
+        assert_eq!(pairs.y[oldest], vec![2., 0.]);
+        assert_eq!(pairs.rho[oldest], 0.5);
+
+        // a new pair replaces the oldest pair
+        assert!(pairs.push(&vec![1., 1.], &vec![1., 1.]));
+        assert_eq!(pairs.s[pairs.index(0)], vec![0., 1.]);
+        assert_eq!(pairs.s[pairs.index(1)], vec![1., 1.]);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_bounded_nonconvex() {
+        // concave near x0 = 0, so some correction pairs have negative curvature
+        let f = |x: &Vec<f64>| x[0].powi(4) - 2. * x[0].powi(2) + (x[1] - 0.5).powi(2);
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            g[0] = 4. * x[0].powi(3) - 4. * x[0];
+            g[1] = 2. * (x[1] - 0.5);
+        };
+        let lower = vec![-2., -2.];
+        let upper = vec![2., 2.];
+        let optimizer = LBFGS {
+            m: 2,
+            g_atol: 1e-10,
+            ..Default::default()
+        };
+        let result = optimizer.optimize_bounded(&f, &df, &vec![0.1, -1.], &lower, &upper);
+        assert!(result.converged);
+        assert!((result.x[0] - 1.).abs() < 1e-6);
+        assert!((result.x[1] - 0.5).abs() < 1e-6);
     }
 }
