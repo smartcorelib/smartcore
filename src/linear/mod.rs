@@ -22,6 +22,7 @@
 
 pub mod bg_solver;
 pub mod elastic_net;
+pub mod huber_regression;
 pub mod lasso;
 pub mod lasso_optimizer;
 #[cfg(feature = "lazy-normalization")]
