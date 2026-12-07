@@ -106,7 +106,7 @@ smartcore organizes algorithms into clear modules with consistent traits:
 
 - Clustering: K-Means, DBSCAN, agglomerative (including single-linkage), with K-Means++ initialization and utilities.
 - Matrix decomposition: SVD, EVD, Cholesky, LU, QR, plus related linear algebra helpers.
-- Linear models: OLS, Ridge, Lasso, ElasticNet, Logistic Regression.
+- Linear models: OLS, Ridge, Lasso, ElasticNet, Huber, Logistic Regression.
 - Ensemble and tree-based: Random Forest (classifier and regressor), Extra Trees, shared reusable components across trees and forests.
 - SVM: SVC/SVR with kernel enum support and multiclass extensions.
 - Neighbors: KNN classification and regression with distance metrics and fast selection helpers.
