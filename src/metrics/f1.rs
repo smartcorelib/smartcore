@@ -107,7 +107,12 @@ impl<T: Number> Metrics<T> for F1<T> {
             // which already return the positive-class scores.
             let p = Precision::new().get_score(y_true, y_pred);
             let r = Recall::new().get_score(y_true, y_pred);
-            (1f64 + beta2) * (p * r) / ((beta2 * p) + r)
+            let denom = beta2 * p + r;
+            if denom > 0.0 {
+                (1f64 + beta2) * p * r / denom
+            } else {
+                0.0
+            }
         } else {
             // Multiclass case (including classes == 1, where the macro
             // F-beta is just the single class's F-beta): macro F-measure is
@@ -155,6 +160,24 @@ mod tests {
 
         assert!((score1 - 0.57142857).abs() < 1e-8);
         assert!((score2 - 1.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn f1_binary_no_true_positives() {
+        // Precision and recall are both 0, so the F-beta score is 0, not NaN
+        // (matches sklearn).
+        let y_true: Vec<f64> = vec![0., 1., 0., 1.];
+
+        for y_pred in [vec![0., 0., 0., 0.], vec![1., 0., 1., 0.]] {
+            for beta in [0.5, 1.0, 2.0] {
+                let score: f64 = F1::new_with(beta).get_score(&y_true, &y_pred);
+                assert_eq!(score, 0.0);
+            }
+        }
     }
 
     #[cfg_attr(
