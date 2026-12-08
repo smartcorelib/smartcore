@@ -73,6 +73,16 @@ impl<T: Number> Metrics<T> for R2<T> {
             ss_res += (y_i - f_i) * (y_i - f_i);
         }
 
+        // R2 is not defined for fewer than two samples, or when y_true is
+        // constant. Like sklearn, return NaN in the first case, and in the second
+        // case 1 for a perfect prediction and 0 otherwise (not NaN or -inf).
+        if n < 2 {
+            return f64::NAN;
+        }
+        if ss_tot == T::zero() {
+            return if ss_res == T::zero() { 1.0 } else { 0.0 };
+        }
+
         (T::one() - ss_res / ss_tot).to_f64().unwrap()
     }
 }
@@ -95,5 +105,38 @@ mod tests {
 
         assert!((score1 - 0.948608137).abs() < 1e-8);
         assert!((score2 - 1.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn r2_constant_target() {
+        // R2 is not defined when y_true is constant. Like sklearn, the score is
+        // 1 for a perfect prediction and 0 otherwise, not NaN or -inf.
+        let y_true: Vec<f64> = vec![2., 2., 2.];
+        let y_pred: Vec<f64> = vec![1., 2., 3.];
+
+        let perfect: f64 = R2::new().get_score(&y_true, &y_true);
+        let imperfect: f64 = R2::new().get_score(&y_true, &y_pred);
+
+        assert_eq!(perfect, 1.0);
+        assert_eq!(imperfect, 0.0);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn r2_less_than_two_samples() {
+        // Not defined either; stays NaN as in sklearn.
+        let one: Vec<f64> = vec![2.];
+        let empty: Vec<f64> = vec![];
+
+        assert!(R2::new().get_score(&one, &one).is_nan());
+        assert!(R2::new().get_score(&one, &vec![3.]).is_nan());
+        assert!(R2::new().get_score(&empty, &empty).is_nan());
     }
 }
