@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `linear`: `HuberRegressor`, a linear regressor that is robust to outliers. It uses the same formulation as scikit-learn `HuberRegressor`, with an L2 penalty on the coefficients and a scale that is estimated together with the coefficients. `n_iter` and `converged` show the result of the optimization.
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
+- `linear`: `LinearRegression` and `RidgeRegression` get a `fit_with_weights` method, and `LinearRegression` gets `fit_matrix_with_weights` (#553). Each row of `X` has a non-negative weight, and the fit minimizes the weighted sum of squared errors, as in scikit-learn. Rows with weight 0 are removed. The weighted means and standard deviations are used to center and normalize the data. `fit` does not change.
 
 ### Changed
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
