@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `naive_bayes`: `Display` implementations for the naive Bayes classifiers and their distributions. The output ends without a trailing newline, following the `Display` convention.
 
+### Changed
+- `naive_bayes`: `Display` output no longer ends with a trailing newline and now includes every stored distribution field (previously some fields were omitted and unfitted models panicked).
+
 ## [0.8.0] - 2026-12-05
 
 ### Added
