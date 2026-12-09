@@ -7,10 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `naive_bayes`: `Display` implementations for the naive Bayes classifiers and their distributions. The output ends without a trailing newline, following the `Display` convention.
 - `linear`: `HuberRegressor`, a linear regressor that is robust to outliers. It uses the same formulation as scikit-learn `HuberRegressor`, with an L2 penalty on the coefficients and a scale that is estimated together with the coefficients. `n_iter` and `converged` show the result of the optimization.
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
 
 ### Changed
+- `naive_bayes`: `Display` output no longer ends with a trailing newline and now includes every stored distribution field (previously some fields were omitted and unfitted models panicked).
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ## [0.8.0] - 2026-12-05

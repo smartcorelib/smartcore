@@ -64,15 +64,17 @@ struct BernoulliNBDistribution<T: Number + Ord + Unsigned> {
     n_features: usize,
 }
 
+// `BernoulliNBDistribution` is declared with these bounds, so `Display` repeats them.
 impl<T: Number + Ord + Unsigned> fmt::Display for BernoulliNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "BernoulliNBDistribution: n_features: {:?}",
-            self.n_features
-        )?;
-        writeln!(f, "class_labels: {:?}", self.class_labels)?;
-        Ok(())
+        writeln!(f, "BernoulliNBDistribution {{")?;
+        writeln!(f, "    class_labels: {:?},", self.class_labels)?;
+        writeln!(f, "    class_count: {:?},", self.class_count)?;
+        writeln!(f, "    class_priors: {:?},", self.class_priors)?;
+        writeln!(f, "    feature_log_prob: {:?},", self.feature_log_prob)?;
+        writeln!(f, "    feature_count: {:?},", self.feature_count)?;
+        writeln!(f, "    n_features: {:?},", self.n_features)?;
+        write!(f, "}}")
     }
 }
 
@@ -368,13 +370,15 @@ impl<TX: Number + PartialOrd, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Arr
     fmt::Display for BernoulliNB<TX, TY, X, Y>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "BernoulliNB:\ninner: {:?}\nbinarize: {:?}",
-            self.inner.as_ref().unwrap(),
-            self.binarize.as_ref().unwrap()
-        )?;
-        Ok(())
+        writeln!(f, "BernoulliNB:")?;
+        match self.inner.as_ref() {
+            Some(inner) => writeln!(f, "inner: {inner}")?,
+            None => writeln!(f, "inner: None")?,
+        }
+        match self.binarize {
+            Some(value) => write!(f, "binarize: {value}"),
+            None => write!(f, "binarize: None"),
+        }
     }
 }
 
@@ -677,5 +681,43 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_shows_distribution_fields() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1, 1, 0, 0, 0, 0],
+            &[0, 1, 0, 0, 1, 0],
+            &[0, 1, 0, 1, 0, 0],
+            &[0, 1, 1, 0, 0, 1],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1];
+        let bnb = BernoulliNB::fit(&x, &y, Default::default()).unwrap();
+
+        let display = bnb.to_string();
+        assert!(display.starts_with("BernoulliNB:"));
+        for field in [
+            "class_labels",
+            "class_count",
+            "class_priors",
+            "feature_count",
+            "feature_log_prob",
+            "n_features",
+            "binarize",
+        ] {
+            assert!(display.contains(field), "missing {field} in {display}");
+        }
+        assert!(!display.to_lowercase().contains("phantom"));
+
+        let unfitted: BernoulliNB<f64, u32, DenseMatrix<f64>, Vec<u32>> = BernoulliNB::new();
+        assert_eq!(
+            unfitted.to_string(),
+            "BernoulliNB:\ninner: None\nbinarize: None"
+        );
     }
 }

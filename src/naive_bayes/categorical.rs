@@ -63,15 +63,17 @@ struct CategoricalNBDistribution<T: Number + Unsigned> {
     category_count: Vec<Vec<Vec<usize>>>,
 }
 
-impl<T: Number + Ord + Unsigned> fmt::Display for CategoricalNBDistribution<T> {
+impl<T: Number + Unsigned> fmt::Display for CategoricalNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "CategoricalNBDistribution: n_features: {:?}",
-            self.n_features
-        )?;
-        writeln!(f, "class_labels: {:?}", self.class_labels)?;
-        Ok(())
+        writeln!(f, "CategoricalNBDistribution {{")?;
+        writeln!(f, "    class_labels: {:?},", self.class_labels)?;
+        writeln!(f, "    class_count: {:?},", self.class_count)?;
+        writeln!(f, "    class_priors: {:?},", self.class_priors)?;
+        writeln!(f, "    coefficients: {:?},", self.coefficients)?;
+        writeln!(f, "    n_features: {:?},", self.n_features)?;
+        writeln!(f, "    n_categories: {:?},", self.n_categories)?;
+        writeln!(f, "    category_count: {:?},", self.category_count)?;
+        write!(f, "}}")
     }
 }
 
@@ -145,12 +147,11 @@ impl<T: Number + Unsigned> NBDistribution<T, T> for CategoricalNBDistribution<T>
 
 impl<T: Number + Unsigned, X: Array2<T>, Y: Array1<T>> fmt::Display for CategoricalNB<T, X, Y> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "CategoricalNB:\ninner: {:?}",
-            self.inner.as_ref().unwrap()
-        )?;
-        Ok(())
+        writeln!(f, "CategoricalNB:")?;
+        match self.inner.as_ref() {
+            Some(inner) => write!(f, "inner: {inner}"),
+            None => write!(f, "inner: None"),
+        }
     }
 }
 
@@ -619,5 +620,34 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_shows_distribution_fields() {
+        let x = DenseMatrix::from_2d_array(&[&[0, 1], &[1, 0], &[0, 0], &[1, 1]]).unwrap();
+        let y: Vec<u32> = vec![0, 1, 0, 1];
+        let cnb = CategoricalNB::fit(&x, &y, Default::default()).unwrap();
+
+        let display = cnb.to_string();
+        assert!(display.starts_with("CategoricalNB:"));
+        for field in [
+            "class_labels",
+            "class_count",
+            "class_priors",
+            "coefficients",
+            "n_features",
+            "n_categories",
+            "category_count",
+        ] {
+            assert!(display.contains(field), "missing {field} in {display}");
+        }
+        assert!(!display.to_lowercase().contains("phantom"));
+
+        let unfitted: CategoricalNB<u32, DenseMatrix<u32>, Vec<u32>> = CategoricalNB::new();
+        assert_eq!(unfitted.to_string(), "CategoricalNB:\ninner: None");
     }
 }
