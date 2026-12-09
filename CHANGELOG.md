@@ -8,9 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `naive_bayes`: `Display` implementations for the naive Bayes classifiers and their distributions. The output ends without a trailing newline, following the `Display` convention.
+- `linear`: `HuberRegressor`, a linear regressor that is robust to outliers. It uses the same formulation as scikit-learn `HuberRegressor`, with an L2 penalty on the coefficients and a scale that is estimated together with the coefficients. `n_iter` and `converged` show the result of the optimization.
+- `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
 
 ### Changed
 - `naive_bayes`: `Display` output no longer ends with a trailing newline and now includes every stored distribution field (previously some fields were omitted and unfitted models panicked).
+- `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ## [0.8.0] - 2026-12-05
 
@@ -27,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ensemble`: `ExtraTreesRegressor::predict_oob` returns an error when the forest was fitted without bootstrap. Before this change, it returned `NaN` for a float target and panicked for an integer target (#520).
 - `ensemble`: `RandomForestRegressor::predict_oob` and `ExtraTreesRegressor::predict_oob` return an error when a row is in-bag for all trees. Before this change, it returned `NaN` for a float target and panicked for an integer target.
 - `linalg`: `variance` and `std_dev` use a numerically stable formula. Before this change, columns far from zero (for example Unix timestamps) had a variance that was wrong, `0` or negative. This affected `StandardScaler`, `GaussianNB`, `RidgeRegression`, `Lasso` and `ElasticNet`.
+- `metrics`: binary `F1` returns `0` when precision and recall are both `0`. Before this change, it returned `NaN`.
 - `preprocessing`: `StandardScaler` divides a column with zero variance by `1`, as scikit-learn does. Before this change, the result was `NaN` for a constant `f32` column, and very large for new values in a constant `f64` column.
 
 ### Changed
