@@ -64,15 +64,16 @@ struct MultinomialNBDistribution<T: Number> {
     n_features: usize,
 }
 
-impl<T: Number + Ord + Unsigned> fmt::Display for MultinomialNBDistribution<T> {
+impl<T: Number> fmt::Display for MultinomialNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "MultinomialNBDistribution: n_features: {:?}",
-            self.n_features
-        )?;
-        writeln!(f, "class_labels: {:?}", self.class_labels)?;
-        Ok(())
+        writeln!(f, "MultinomialNBDistribution {{")?;
+        writeln!(f, "    class_labels: {:?},", self.class_labels)?;
+        writeln!(f, "    class_count: {:?},", self.class_count)?;
+        writeln!(f, "    class_priors: {:?},", self.class_priors)?;
+        writeln!(f, "    feature_log_prob: {:?},", self.feature_log_prob)?;
+        writeln!(f, "    feature_count: {:?},", self.feature_count)?;
+        writeln!(f, "    n_features: {:?},", self.n_features)?;
+        write!(f, "}}")
     }
 }
 
@@ -313,12 +314,11 @@ impl<TX: Number + Unsigned, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Array
     for MultinomialNB<TX, TY, X, Y>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "MultinomialNB:\ninner: {:?}",
-            self.inner.as_ref().unwrap()
-        )?;
-        Ok(())
+        writeln!(f, "MultinomialNB:")?;
+        match self.inner.as_ref() {
+            Some(inner) => write!(f, "inner: {inner}"),
+            None => write!(f, "inner: None"),
+        }
     }
 }
 
@@ -594,5 +594,35 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_shows_distribution_fields() {
+        let x =
+            DenseMatrix::<u32>::from_2d_array(&[&[1, 2, 0], &[0, 2, 1], &[0, 1, 0], &[0, 1, 1]])
+                .unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1];
+        let mnb = MultinomialNB::fit(&x, &y, Default::default()).unwrap();
+
+        let display = mnb.to_string();
+        assert!(display.starts_with("MultinomialNB:"));
+        for field in [
+            "class_labels",
+            "class_count",
+            "class_priors",
+            "feature_log_prob",
+            "feature_count",
+            "n_features",
+        ] {
+            assert!(display.contains(field), "missing {field} in {display}");
+        }
+        assert!(!display.to_lowercase().contains("phantom"));
+
+        let unfitted: MultinomialNB<u32, u32, DenseMatrix<u32>, Vec<u32>> = MultinomialNB::new();
+        assert_eq!(unfitted.to_string(), "MultinomialNB:\ninner: None");
     }
 }
