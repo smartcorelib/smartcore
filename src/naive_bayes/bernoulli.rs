@@ -64,14 +64,15 @@ struct BernoulliNBDistribution<T: Number + Ord + Unsigned> {
     n_features: usize,
 }
 
+// `BernoulliNBDistribution` is declared with these bounds, so `Display` repeats them.
 impl<T: Number + Ord + Unsigned> fmt::Display for BernoulliNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "BernoulliNBDistribution {{")?;
         writeln!(f, "    class_labels: {:?},", self.class_labels)?;
         writeln!(f, "    class_count: {:?},", self.class_count)?;
         writeln!(f, "    class_priors: {:?},", self.class_priors)?;
-        writeln!(f, "    feature_count: {:?},", self.feature_count)?;
         writeln!(f, "    feature_log_prob: {:?},", self.feature_log_prob)?;
+        writeln!(f, "    feature_count: {:?},", self.feature_count)?;
         writeln!(f, "    n_features: {:?},", self.n_features)?;
         write!(f, "}}")
     }
