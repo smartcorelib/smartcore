@@ -655,6 +655,32 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn ridge_constant_column_without_penalty() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 7.], &[2., 7.], &[3., 7.], &[4., 7.]]).unwrap();
+        let y: Vec<f64> = vec![2., 4., 6., 8.];
+        let params = |solver| RidgeRegressionParameters {
+            solver,
+            alpha: 0.,
+            normalize: true,
+        };
+
+        // The centered constant column is all zeros, so X^t X is singular:
+        // Cholesky gives a non finite solution, which is reported as an error.
+        let err =
+            RidgeRegression::fit(&x, &y, params(RidgeRegressionSolverName::Cholesky)).unwrap_err();
+        assert!(err.to_string().contains("not finite"), "{err}");
+
+        // SVD returns the minimum norm solution: zero weight on the constant column.
+        let lr = RidgeRegression::fit(&x, &y, params(RidgeRegressionSolverName::SVD)).unwrap();
+        assert_eq!(*lr.coefficients().get((1, 0)), 0.);
+        assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(feature = "serde")]
     fn serde() {
         let x = DenseMatrix::from_2d_array(&[
