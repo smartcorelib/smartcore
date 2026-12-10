@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ### Fixed
-- `metrics`: `R2` returns `1` for a perfect prediction and `0` otherwise when `y_true` is constant, as scikit-learn does. Before this change, it returned `NaN` or `-inf`. With fewer than two samples, it returns `NaN`.
+- `metrics`: `R2` returns `1` for a perfect prediction and `0` otherwise when `y_true` is constant. Before this change, it returned `NaN`, `-inf` or a very large negative number. With fewer than two samples, it returns `NaN` (#563).
 
 ## [0.8.0] - 2026-12-05
 
