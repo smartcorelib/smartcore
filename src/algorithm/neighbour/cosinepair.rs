@@ -566,7 +566,7 @@ mod tests {
 
         // The closest pair should have the smallest cosine distance
         let distance = closest_pair.distance.unwrap();
-        assert!(distance >= 0.0 && distance <= 2.0); // Cosine distance range
+        assert!((0.0..=2.0).contains(&distance)); // Cosine distance range
     }
 
     #[cfg_attr(
@@ -800,7 +800,7 @@ mod tests {
         assert!(closest_pair.neighbour.is_some());
 
         let distance = closest_pair.distance.unwrap();
-        assert!(distance >= 0.0 && distance <= 2.0);
+        assert!((0.0..=2.0).contains(&distance));
     }
 
     #[test]
@@ -1018,7 +1018,7 @@ mod tests {
 
         assert!(closest_pair.distance.is_some());
         let distance = closest_pair.distance.unwrap();
-        assert!(distance >= 0.0 && distance <= 2.0);
+        assert!((0.0..=2.0).contains(&distance));
 
         // Test querying
         let neighbors = cosine_pair.query_row(0, 2).unwrap();

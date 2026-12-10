@@ -643,7 +643,7 @@ mod tests {
             .unwrap();
         assert!(forest_object.remove("oob_scores").is_some());
         let samples: Vec<Vec<bool>> = (0..n_trees)
-            .map(|t| (0..n_rows).map(|row| (row + t as usize) % 2 == 0).collect())
+            .map(|t| (0..n_rows).map(|row| (row + t) % 2 == 0).collect())
             .collect();
         forest_object.insert("samples".to_string(), serde_json::json!(samples));
         assert!(!object.contains_key("bootstrap"));

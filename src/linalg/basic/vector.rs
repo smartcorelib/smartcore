@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn test_display() {
-        let mut x = vec![1, 2, 3, 4];
+        let mut x = [1, 2, 3, 4];
 
         let view = VecView { ptr: &x[1..3] };
         assert_eq!("[2, 3]", format!("{view}"));
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn test_display_concrete_views() {
-        let mut y = vec![1.0f64, 2.5];
+        let mut y = [1.0f64, 2.5];
         assert_eq!("[]", format!("{}", VecView { ptr: &y[..0] }));
         assert_eq!("[1.0]", format!("{}", VecView { ptr: &y[..1] }));
         assert_eq!("[1.00, 2.50]", format!("{:.2}", VecView { ptr: &y[..] }));

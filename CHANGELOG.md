@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linear`: `LinearRegression` and `RidgeRegression` get a `fit_with_weights` method, and `LinearRegression` gets `fit_matrix_with_weights` (#553). Each row of `X` has a non-negative weight, and the fit minimizes the weighted sum of squared errors, as in scikit-learn. Rows with weight 0 are removed. The weighted means and standard deviations are used to center and normalize the data. `fit` does not change.
 
 ### Changed
+- `readers`: **Breaking change:** the `readers` module now needs both the `serde` and `std` features. Builds with `--no-default-features --features serde` do not include `readers` now. Enable `std` too (`--no-default-features --features std,serde`) to keep it. Default builds do not change, because `default` enables `std` (#415).
+- `dataset`: the internal dataset file writes (`serialize_data`) and the ignored `boston` and `digits` refresh tests now need the `std` feature.
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ## [0.8.0] - 2026-12-05
