@@ -76,7 +76,8 @@ impl<'a> WeightedRows<'a> {
 
     /// Returns the rows of `m` with a positive weight, with row `i` multiplied by `sqrt(w_i)`.
     /// With `center`, the weighted mean of each column is subtracted first.
-    /// With `scale`, each column is also divided by its weighted standard deviation.
+    /// With `scale`, each column is also divided by its weighted standard deviation. A column with
+    /// standard deviation 0 in `T` is not scaled, and with `center` its first value is used as its mean.
     /// Also returns the means (0 without `center`) and the standard deviations (1 without `scale`) in `f64`.
     /// The values are computed in `f64` and then converted to `T`.
     ///
@@ -123,10 +124,14 @@ impl<'a> WeightedRows<'a> {
                     .map(|&i| Ok(share(i) * (deviation(i)? - mean_deviation).powi(2)))
                     .sum::<Result<f64, Failed>>()?;
                 std[j] = variance.sqrt();
-                // the same check as `fit`, which compares the standard deviation in `T` with `T::epsilon()`
+                // As in `RidgeRegression::fit`: a column with standard deviation 0 in `T` is only
+                // centered, with its first value as the mean, so that it becomes exactly 0
                 let std_t = T::from_f64(std[j]).ok_or_else(conversion_error)?;
-                if std_t.abs() < T::epsilon() {
-                    return Err(Failed::fit(&format!("Cannot rescale constant column {j}")));
+                if std_t.is_nan() || std_t <= T::zero() {
+                    if center {
+                        mean[j] = first;
+                    }
+                    std[j] = 1.0;
                 }
             }
         }
@@ -263,14 +268,13 @@ mod tests {
             1e-12,
         );
 
-        // a column that is constant on the rows with a positive weight
+        // columns that are constant on the rows with a positive weight are only centered
         let rows = WeightedRows::new(&[1.0, 0.0, 0.0, 0.0], 4).unwrap();
-        let result: Result<(DenseMatrix<f64>, Vec<f64>, Vec<f64>), _> =
-            rows.transform(&x, true, true);
-        assert_eq!(
-            result.err(),
-            Some(Failed::fit("Cannot rescale constant column 0"))
-        );
+        let (out, mean, std): (DenseMatrix<f64>, Vec<f64>, Vec<f64>) =
+            rows.transform(&x, true, true).unwrap();
+        assert_eq!(out.shape(), (1, 2));
+        assert!(out.iterator(0).all(|&v| v == 0.0));
+        assert_eq!((mean, std), (vec![1.0, 10.0], vec![1.0, 1.0]));
     }
 
     #[cfg_attr(
@@ -280,22 +284,19 @@ mod tests {
     #[test]
     fn constant_column_has_zero_std() {
         // The weighted mean of three 7.0 values is not exactly 7.0 in f64, so a variance around the
-        // computed mean is not exactly 0. Column 1 must give the same error as in `fit`.
+        // computed mean is not exactly 0. Column 1 must be constant, as in `RidgeRegression::fit`:
+        // the mean is 7.0, the standard deviation is 1 and the column becomes exactly 0.
         let x = DenseMatrix::from_2d_array(&[&[1.0, 7.0], &[2.0, 7.0], &[4.0, 7.0]]).unwrap();
-        let y = vec![1.0, 2.0, 3.5];
-        let expected = Some(Failed::fit("Cannot rescale constant column 1"));
-        let unweighted = RidgeRegression::fit(&x, &y, Default::default());
-        assert_eq!(unweighted.err(), expected);
         for weights in [[1.0, 1.0, 1.0], [0.3, 2.0, 1.7]] {
             let rows = WeightedRows::new(&weights, 3).unwrap();
-            let (_, _, std): (DenseMatrix<f64>, Vec<f64>, Vec<f64>) =
-                rows.transform(&x, true, false).unwrap();
-            assert_eq!(std[1], 1.0);
-            let result: Result<(DenseMatrix<f64>, Vec<f64>, Vec<f64>), _> =
-                rows.transform(&x, true, true);
-            assert_eq!(result.err(), expected, "weights {weights:?}");
-            let ridge = RidgeRegression::fit_with_weights(&x, &y, &weights, Default::default());
-            assert_eq!(ridge.err(), expected, "weights {weights:?}");
+            let (out, mean, std): (DenseMatrix<f64>, Vec<f64>, Vec<f64>) =
+                rows.transform(&x, true, true).unwrap();
+            assert_eq!((mean[1], std[1]), (7.0, 1.0), "weights {weights:?}");
+            assert!(std[0] > 0.0);
+            assert!(
+                (0..3).all(|i| *out.get((i, 1)) == 0.0),
+                "weights {weights:?}"
+            );
         }
     }
 
@@ -418,11 +419,15 @@ mod tests {
                  n_features = 3. Need n_samples >= n_features + 1."
             ))
         );
-        let ridge = RidgeRegression::fit_with_weights(&x, &y, &weights, Default::default());
+        // Ridge allows this with alpha > 0, as `fit` does
+        assert!(RidgeRegression::fit_with_weights(&x, &y, &weights, Default::default()).is_ok());
+        let alpha_zero = RidgeRegressionParameters::default().with_alpha(0.0);
+        let ridge = RidgeRegression::fit_with_weights(&x, &y, &weights, alpha_zero);
         assert_eq!(
             ridge.err(),
             Some(Failed::fit(
-                "Number of rows with a positive weight should be > number of columns in X"
+                "The system is underdetermined: n_samples = 3, n_features = 3. \
+                 Need n_samples >= n_features + 1 when alpha = 0."
             ))
         );
     }
