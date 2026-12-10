@@ -446,7 +446,7 @@ mod tests {
         assert_eq!(gnb.class_priors(), &priors);
 
         // test display for GNB
-        println!("{}", &gnb);
+        println!("{}", gnb);
     }
 
     #[cfg_attr(

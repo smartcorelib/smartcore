@@ -55,6 +55,7 @@ jobs:
         platform: [{ os: "ubuntu" }]
         features:
           - "--features serde"
+          - "--features std,serde"
           - "--features datasets"
           - "--features ndarray-bindings"
           - "--features std,ndarray-bindings"
@@ -73,6 +74,8 @@ jobs:
           restore-keys: ${{ runner.os }}-cargo-features
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - name: Stable Build
         run: cargo build --no-default-features ${{ matrix.features }}
       - name: Assert ndarray feature resolution
@@ -104,6 +107,17 @@ jobs:
       - name: Tests
         if: matrix.features == '--features ndarray-bindings' || matrix.features == '--features std,ndarray-bindings' || contains(matrix.features, 'lazy-normalization') || matrix.features == '--features datasets'
         run: cargo test --no-default-features ${{ matrix.features }}
+      - name: Check and clippy for std-gated modules
+        # `readers` and the dataset file writes need `std`. These builds check
+        # that `--features serde` and `--features datasets` compile and lint
+        # clean without them, and that `--features std,serde` keeps `readers`.
+        if: matrix.features == '--features serde' || matrix.features == '--features std,serde' || matrix.features == '--features datasets'
+        run: |
+          cargo check --no-default-features ${{ matrix.features }} --all-targets
+          cargo clippy --no-default-features ${{ matrix.features }} --all-targets -- -D warnings
+      - name: CSV tests
+        if: matrix.features == '--features std,serde'
+        run: cargo test --no-default-features --features std,serde readers::csv
       - name: Explicit std does not activate ndarray
         if: matrix.features == ''
         run: cargo build --no-default-features --features std

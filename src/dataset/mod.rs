@@ -9,12 +9,12 @@ pub mod digits;
 pub mod generator;
 pub mod iris;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use crate::numbers::{basenum::Number, realnum::RealNumber};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::fs::File;
 use std::io;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::io::prelude::*;
 
 /// Dataset
@@ -55,7 +55,7 @@ impl<X, Y> Dataset<X, Y> {
 }
 
 // Running this in wasm throws: operation not supported on this platform.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 #[expect(dead_code)]
 pub(crate) fn serialize_data<X: Number + RealNumber, Y: RealNumber>(
     dataset: &Dataset<X, Y>,
@@ -105,7 +105,7 @@ pub(crate) fn deserialize_data(
     bytes: &[u8],
 ) -> Result<(Vec<f32>, Vec<f32>, usize, usize), io::Error> {
     // Header: two u64 fields, each 8 bytes, platform-independent.
-    const FIELD_SIZE: usize = std::mem::size_of::<u64>(); // always 8
+    const FIELD_SIZE: usize = core::mem::size_of::<u64>(); // always 8
     const HEADER_LEN: usize = 2 * FIELD_SIZE; // always 16
 
     // Reject obviously-truncated buffers before reading any fields.
@@ -278,6 +278,71 @@ mod tests {
         buf[20..24].copy_from_slice(&1.0f32.to_le_bytes()); // y[0] = 1.0
         let result = deserialize_data(&buf);
         assert!(result.is_err());
+    }
+
+    /// Make a buffer that has only the 16-byte header.
+    fn header_only(num_features: u64, num_samples: u64) -> Vec<u8> {
+        let mut buf = vec![0u8; 16];
+        buf[0..8].copy_from_slice(&num_features.to_le_bytes());
+        buf[8..16].copy_from_slice(&num_samples.to_le_bytes());
+        buf
+    }
+
+    fn assert_invalid_data(bytes: &[u8]) {
+        let err = deserialize_data(bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_value_count_overflow() {
+        // num_samples * num_features overflows usize.
+        assert_invalid_data(&header_only(usize::MAX as u64, 2));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_x_byte_overflow() {
+        // num_samples * num_features fits, but times 4 does not.
+        assert_invalid_data(&header_only((usize::MAX / 2) as u64, 1));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_y_byte_overflow() {
+        // No features, so the x byte range is 0, but num_samples * 4 overflows.
+        assert_invalid_data(&header_only(0, (usize::MAX / 2) as u64));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_total_length_overflow() {
+        // x and y byte ranges each fit, but their sum with the header does not.
+        assert_invalid_data(&header_only(1, (usize::MAX / 4) as u64));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_non_finite_target() {
+        let mut buf = header_only(1, 1);
+        buf.extend_from_slice(&1.0f32.to_le_bytes()); // x[0] = 1.0
+        buf.extend_from_slice(&f32::INFINITY.to_le_bytes()); // y[0] = inf
+        assert_invalid_data(&buf);
     }
 
     /// Smoke-test that a correctly-formed 1×1 round-trip parses on every
