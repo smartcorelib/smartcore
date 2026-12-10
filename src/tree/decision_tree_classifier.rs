@@ -71,12 +71,12 @@ use std::marker::PhantomData;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Predictor, SupervisedEstimator};
+use crate::api::{Predictor, SupervisedEstimator, validate_sample_weights};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::linalg::basic::matrix::DenseMatrix;
 use crate::numbers::basenum::Number;
-use crate::tree::base_tree::{BaseTree, BaseTreeParameters, Splitter, validate_sample_weights};
+use crate::tree::base_tree::{BaseTree, BaseTreeParameters, Splitter};
 use crate::tree::criterion::{
     ClassificationErrorCriterion, ClassificationOutput, EntropyCriterion, GiniCriterion,
 };

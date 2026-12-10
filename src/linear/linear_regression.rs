@@ -89,7 +89,7 @@ use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::linalg::traits::qr::QRDecomposable;
 use crate::linalg::traits::svd::SVDDecomposable;
-use crate::linear::sample_weight::WeightedRows;
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 
@@ -337,6 +337,7 @@ impl<
     /// The fit minimizes \\(\sum_i w_i \lVert y_i - x_i W - b \rVert^2\\), as scikit-learn does.
     /// A row with weight 0 is removed before the fit. Multiplying all weights by the same factor does not change the result.
     /// The checks on the number of rows count only the rows with a positive weight.
+    /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - _NxK_ matrix with _N_ observations and _K_ target values in each observation.
     /// * `sample_weights` - _N_ weights, one for each row of `x`. The weights must be finite and non-negative, and their sum must be positive and finite.
@@ -398,17 +399,19 @@ impl<
         let coefficients = X::from_slice(w.slice(0..num_attributes, 0..num_targets).as_ref());
 
         // in f64, so the intercept is rounded only once
-        let intercept = X::from_iterator(
+        let intercept = checked_from_iterator(
             y_mean.iter().enumerate().map(|(k, &mean_k)| {
-                let b = x_mean.iter().enumerate().fold(mean_k, |b, (j, &mean_j)| {
-                    b - mean_j * coefficients.get((j, k)).to_f64().unwrap()
-                });
-                TX::from_f64(b).unwrap()
+                x_mean
+                    .iter()
+                    .enumerate()
+                    .try_fold(mean_k, |b, (j, &mean_j)| {
+                        Some(b - mean_j * coefficients.get((j, k)).to_f64()?)
+                    })
+                    .and_then(TX::from_f64)
             }),
             1,
             num_targets,
-            0,
-        );
+        )?;
 
         Ok(LinearRegression {
             intercept: Some(intercept),
@@ -516,12 +519,7 @@ impl<
         sample_weights: &[f64],
         parameters: LinearRegressionParameters,
     ) -> Result<LinearRegression<TX, TY, X, Y>, Failed> {
-        let y_mat = X::from_iterator(
-            y.iterator(0).map(|&v| TX::from(v).unwrap()),
-            y.shape(),
-            1,
-            0,
-        );
+        let y_mat: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), y.shape(), 1)?;
         Self::fit_matrix_with_weights(x, &y_mat, sample_weights, parameters)
     }
 
@@ -935,6 +933,39 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn fit_with_weights_rank_deficient_svd() {
+        // column 0 is repeated, so X has rank 3 with 4 columns. SVD gives the minimum norm solution,
+        // which splits the coefficient of column 0 into two equal halves. The other coefficients and the
+        // intercept are the same as without the repeated column. scikit-learn 1.9.1 gives the same values.
+        let x = DenseMatrix::from_iterator(
+            test_data::X.iter().flat_map(|r| [r[0], r[0], r[1], r[2]]),
+            8,
+            4,
+            0,
+        );
+        let parameters =
+            LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::SVD);
+        let lr = LinearRegression::fit_with_weights(
+            &x,
+            &test_data::Y.to_vec(),
+            &test_data::WEIGHTS,
+            parameters,
+        )
+        .unwrap();
+        let half = 1.5654095057 / 2.0;
+        test_data::assert_close(
+            lr.coefficients().iterator(0).copied(),
+            &[half, half, -1.9555874543, 0.4374812399],
+            1e-9,
+        );
+        assert!((lr.intercept() - 2.8640025398).abs() < 1e-9);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn fit_with_weights_equals_fit_on_repeated_rows() {
         let x = test_data::x();
         // unit weights, integer weights and a zero weight against fit on the expanded data
@@ -987,8 +1018,7 @@ mod tests {
         let y_hat_ref = reference.predict(&test_data::x()).unwrap();
         for i in 0..8 {
             assert!(
-                // f32 values near 1e7 are 1 apart
-                (y_hat[i] as f64 - 1e7 - y_hat_ref[i]).abs() <= 1.5,
+                (y_hat[i] as f64 - 1e7 - y_hat_ref[i]).abs() <= test_data::F32_PREDICTION_TOL,
                 "row {i}: {} {}",
                 y_hat[i],
                 y_hat_ref[i]

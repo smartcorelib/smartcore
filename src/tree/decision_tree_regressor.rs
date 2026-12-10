@@ -64,8 +64,8 @@ use std::fmt::Debug;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use super::base_tree::{BaseTree, BaseTreeParameters, Splitter, validate_sample_weights};
-use crate::api::{Predictor, SupervisedEstimator};
+use super::base_tree::{BaseTree, BaseTreeParameters, Splitter};
+use crate::api::{Predictor, SupervisedEstimator, validate_sample_weights};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;

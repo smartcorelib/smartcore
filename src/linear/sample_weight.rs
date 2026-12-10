@@ -2,20 +2,53 @@
 //!
 //! Helpers for the `fit_with_weights` methods of the linear models.
 //!
-//! A weighted least squares fit minimizes \\(\sum_{i=1}^n w_i r_i^2\\), where \\(r_i\\) is the residual of row \\(i\\).
-//! If row \\(i\\) of \\(X\\) and \\(y\\) is multiplied by \\(\sqrt{w_i}\\), the weighted problem becomes an ordinary least squares problem.
-//! The means and standard deviations that are used to center and scale the data are weighted in the same way.
-//! Rows with weight 0 are removed before any value is computed.
+//! A weighted least squares fit minimizes the sum over the rows of w_i * r_i^2, where r_i is the
+//! residual of row i. If row i of X and y is multiplied by sqrt(w_i), the weighted problem becomes
+//! an ordinary least squares problem. The means and standard deviations that are used to center and
+//! scale the data are weighted in the same way. Rows with weight 0 are removed before any value is
+//! computed.
 //!
 //! ## References:
 //!
-//! * ["Applied Linear Statistical Models", Kutner M.H., Nachtsheim C.J., Neter J., Li W., 5th ed., 11.1 Weighted Least Squares](https://www.mheducation.com/)
-//!
-//! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+//! * Kutner M.H., Nachtsheim C.J., Neter J., Li W., "Applied Linear Statistical Models", 5th ed., section 11.1, Weighted Least Squares.
+use std::cell::Cell;
+
+use crate::api::validate_sample_weights;
 use crate::error::Failed;
 use crate::linalg::basic::arrays::Array2;
+use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
-use crate::tree::base_tree::validate_sample_weights;
+
+/// The error when a value cannot be converted to or from `f64`.
+pub(crate) fn conversion_error() -> Failed {
+    Failed::fit("A value cannot be converted to or from f64")
+}
+
+/// Makes an `nrows x ncols` matrix from values that can be missing.
+/// Returns an error if a value is `None`. The values go directly into the matrix,
+/// without a temporary copy.
+pub(crate) fn checked_from_iterator<T: Number, O: Array2<T>, I: Iterator<Item = Option<T>>>(
+    values: I,
+    nrows: usize,
+    ncols: usize,
+) -> Result<O, Failed> {
+    let missing = Cell::new(false);
+    let out = O::from_iterator(
+        values.map(|v| {
+            v.unwrap_or_else(|| {
+                missing.set(true);
+                T::zero()
+            })
+        }),
+        nrows,
+        ncols,
+        0,
+    );
+    if missing.get() {
+        return Err(conversion_error());
+    }
+    Ok(out)
+}
 
 /// The rows with a positive weight.
 pub(crate) struct WeightedRows<'a> {
@@ -41,11 +74,14 @@ impl<'a> WeightedRows<'a> {
         self.rows.len()
     }
 
-    /// Returns the rows of `m` with a positive weight, with row `i` multiplied by \\(\sqrt{w_i}\\).
+    /// Returns the rows of `m` with a positive weight, with row `i` multiplied by `sqrt(w_i)`.
     /// With `center`, the weighted mean of each column is subtracted first.
     /// With `scale`, each column is also divided by its weighted standard deviation.
     /// Also returns the means (0 without `center`) and the standard deviations (1 without `scale`) in `f64`.
     /// The values are computed in `f64` and then converted to `T`.
+    ///
+    /// The result is a new matrix, so the fit keeps a scaled copy of `X` and `y` in memory
+    /// together with the input data.
     pub(crate) fn transform<T: RealNumber, M: Array2<T>, O: Array2<T>>(
         &self,
         m: &M,
@@ -53,7 +89,7 @@ impl<'a> WeightedRows<'a> {
         scale: bool,
     ) -> Result<(O, Vec<f64>, Vec<f64>), Failed> {
         let p = m.shape().1;
-        let value = |i: usize, j: usize| m.get((i, j)).to_f64().unwrap();
+        let value = |i: usize, j: usize| m.get((i, j)).to_f64();
         // w_i / sum <= 1, so these sums cannot overflow when the data is finite
         let share = |i: usize| self.weights[i] / self.sum;
 
@@ -61,33 +97,51 @@ impl<'a> WeightedRows<'a> {
         let mut std = vec![1f64; p];
         for j in 0..p {
             if center {
-                mean[j] = self.rows.iter().map(|&i| share(i) * value(i, j)).sum();
-            }
-            if scale {
-                let variance: f64 = self
+                mean[j] = self
                     .rows
                     .iter()
-                    .map(|&i| share(i) * (value(i, j) - mean[j]).powi(2))
-                    .sum();
+                    .map(|&i| Ok(share(i) * value(i, j).ok_or_else(conversion_error)?))
+                    .sum::<Result<f64, Failed>>()?;
+            }
+            if scale {
+                // The deviations are taken from the first value of the column, so they are exactly 0
+                // for a constant column. The computed mean can differ from that value by a rounding error.
+                let first = value(self.rows[0], j).ok_or_else(conversion_error)?;
+                let shift = if center { first } else { 0.0 };
+                let deviation = |i: usize| Ok(value(i, j).ok_or_else(conversion_error)? - shift);
+                let mean_deviation = if center {
+                    self.rows
+                        .iter()
+                        .map(|&i| Ok(share(i) * deviation(i)?))
+                        .sum::<Result<f64, Failed>>()?
+                } else {
+                    0.0
+                };
+                let variance = self
+                    .rows
+                    .iter()
+                    .map(|&i| Ok(share(i) * (deviation(i)? - mean_deviation).powi(2)))
+                    .sum::<Result<f64, Failed>>()?;
                 std[j] = variance.sqrt();
-                if std[j] < T::epsilon().to_f64().unwrap() {
+                // the same check as `fit`, which compares the standard deviation in `T` with `T::epsilon()`
+                let std_t = T::from_f64(std[j]).ok_or_else(conversion_error)?;
+                if std_t.abs() < T::epsilon() {
                     return Err(Failed::fit(&format!("Cannot rescale constant column {j}")));
                 }
             }
         }
 
         let (mean_ref, std_ref) = (&mean, &std);
-        let out = O::from_iterator(
+        let out: O = checked_from_iterator(
             self.rows.iter().flat_map(|&i| {
                 let s = self.weights[i].sqrt();
                 (0..p).map(move |j| {
-                    T::from_f64(s * (value(i, j) - mean_ref[j]) / std_ref[j]).unwrap()
+                    value(i, j).and_then(|v| T::from_f64(s * (v - mean_ref[j]) / std_ref[j]))
                 })
             }),
             self.rows.len(),
             p,
-            0,
-        );
+        )?;
         // a very large weight can overflow T, for example f32
         if !out.iterator(0).all(|v| v.is_finite()) {
             return Err(Failed::fit("The weighted data is not finite"));
@@ -144,6 +198,13 @@ pub(crate) mod test_data {
         let y_ref = y.iter().map(|&v| v as f64 - 1e7).collect();
         (x, y, y_ref)
     }
+
+    /// Largest difference between an `f32` prediction for the data from `f32_with_offset` and the `f64` reference.
+    /// `f32` values near 1e7 are 1 apart, so rounding the intercept and rounding the prediction add at most 0.5 each.
+    /// The tests also check that each coefficient differs by at most 1e-4. A coefficient error goes into the
+    /// prediction multiplied by x_ij minus the weighted mean of column j, which is below 4 for this data,
+    /// so the 3 columns add less than 1.2e-3. The difference is at most about 1.0, and 1.5 leaves a margin.
+    pub(crate) const F32_PREDICTION_TOL: f64 = 1.5;
 
     /// Asserts that `actual` and `expected` differ by at most `tol` at each position.
     pub(crate) fn assert_close<I: Iterator<Item = f64>>(actual: I, expected: &[f64], tol: f64) {
@@ -212,35 +273,64 @@ mod tests {
         );
     }
 
-    /// A zero-weight row with the largest value of `T` has no effect. The column has a
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn constant_column_has_zero_std() {
+        // The weighted mean of three 7.0 values is not exactly 7.0 in f64, so a variance around the
+        // computed mean is not exactly 0. Column 1 must give the same error as in `fit`.
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 7.0], &[2.0, 7.0], &[4.0, 7.0]]).unwrap();
+        let y = vec![1.0, 2.0, 3.5];
+        let expected = Some(Failed::fit("Cannot rescale constant column 1"));
+        let unweighted = RidgeRegression::fit(&x, &y, Default::default());
+        assert_eq!(unweighted.err(), expected);
+        for weights in [[1.0, 1.0, 1.0], [0.3, 2.0, 1.7]] {
+            let rows = WeightedRows::new(&weights, 3).unwrap();
+            let (_, _, std): (DenseMatrix<f64>, Vec<f64>, Vec<f64>) =
+                rows.transform(&x, true, false).unwrap();
+            assert_eq!(std[1], 1.0);
+            let result: Result<(DenseMatrix<f64>, Vec<f64>, Vec<f64>), _> =
+                rows.transform(&x, true, true);
+            assert_eq!(result.err(), expected, "weights {weights:?}");
+            let ridge = RidgeRegression::fit_with_weights(&x, &y, &weights, Default::default());
+            assert_eq!(ridge.err(), expected, "weights {weights:?}");
+        }
+    }
+
+    /// A zero-weight row with the largest value of `T` has no effect. The columns have a
     /// standard deviation below 1, so scaling the outlier overflows if the row is used.
-    fn check_zero_weight_outlier<T: Number + RealNumber>() {
+    /// The first `p` columns of the data are used.
+    fn check_zero_weight_outlier<T: Number + RealNumber>(p: usize) {
         let t = |v: f64| T::from_f64(v).unwrap();
-        let x: Vec<T> = [0.1, 0.2, 0.3, 0.4, 0.5].map(t).to_vec();
+        let x = [[0.1, 0.3], [0.2, 0.1], [0.3, 0.4], [0.4, 0.2], [0.5, 0.5]];
         let y: Vec<T> = [2.1, 3.9, 6.2, 7.8, 10.1].map(t).to_vec();
-        let full = DenseMatrix::from_iterator(
-            x.iter()
-                .copied()
-                .chain([<T as num_traits::Float>::max_value()]),
-            6,
-            1,
-            0,
-        );
-        let mut y_full = y.clone();
-        y_full.push(<T as num_traits::Float>::max_value());
-        let dropped = DenseMatrix::from_iterator(x.into_iter(), 5, 1, 0);
-        let weights = [1.0, 1.0, 1.0, 1.0, 1.0, 0.0];
-        let close = |a: &T, b: &T| (*a - *b).abs() < t(1e-3);
+        let max = <T as num_traits::Float>::max_value();
+        // the outlier is row 2 of the full data
+        let rows: Vec<Vec<T>> = x
+            .iter()
+            .map(|r| r[..p].iter().map(|&v| t(v)).collect())
+            .collect();
+        let full_rows = [&rows[..2], &[vec![max; p]], &rows[2..]].concat();
+        let full = DenseMatrix::from_iterator(full_rows.into_iter().flatten(), 6, p, 0);
+        let y_full = [&y[..2], &[max], &y[2..]].concat();
+        let dropped = DenseMatrix::from_iterator(rows.into_iter().flatten(), 5, p, 0);
+        let weights = [1.0, 1.0, 0.0, 1.0, 1.0, 1.0];
+        let close = |a: &DenseMatrix<T>, b: &DenseMatrix<T>| {
+            assert_eq!(a.shape(), (p, 1));
+            assert_eq!(b.shape(), (p, 1));
+            a.iterator(0)
+                .zip(b.iterator(0))
+                .all(|(a, b)| (*a - *b).abs() < t(1e-3))
+        };
 
         let weighted =
             LinearRegression::fit_with_weights(&full, &y_full, &weights, Default::default())
                 .unwrap();
         let lr = LinearRegression::fit(&dropped, &y, Default::default()).unwrap();
-        assert!(close(
-            weighted.coefficients().get((0, 0)),
-            lr.coefficients().get((0, 0))
-        ));
-        assert!(close(weighted.intercept(), lr.intercept()));
+        assert!(close(weighted.coefficients(), lr.coefficients()), "p = {p}");
+        assert!((*weighted.intercept() - *lr.intercept()).abs() < t(1e-3));
 
         for normalize in [true, false] {
             let parameters = RidgeRegressionParameters::default().with_normalize(normalize);
@@ -248,11 +338,11 @@ mod tests {
                 RidgeRegression::fit_with_weights(&full, &y_full, &weights, parameters.clone())
                     .unwrap();
             let ridge = RidgeRegression::fit(&dropped, &y, parameters).unwrap();
-            assert!(close(
-                weighted.coefficients().get((0, 0)),
-                ridge.coefficients().get((0, 0))
-            ));
-            assert!(close(weighted.intercept(), ridge.intercept()));
+            assert!(
+                close(weighted.coefficients(), ridge.coefficients()),
+                "p = {p}"
+            );
+            assert!((*weighted.intercept() - *ridge.intercept()).abs() < t(1e-3));
         }
     }
 
@@ -262,8 +352,10 @@ mod tests {
     )]
     #[test]
     fn zero_weight_outlier_has_no_effect() {
-        check_zero_weight_outlier::<f32>();
-        check_zero_weight_outlier::<f64>();
+        for p in [1, 2] {
+            check_zero_weight_outlier::<f32>(p);
+            check_zero_weight_outlier::<f64>(p);
+        }
     }
 
     #[test]
@@ -290,6 +382,22 @@ mod tests {
             let ridge = RidgeRegression::fit_with_weights(&x, &y, &weights, Default::default());
             assert_eq!(ridge.err(), expected, "weights: {weights:?}");
         }
+
+        // y has a different number of rows than x
+        let lr =
+            LinearRegression::fit_with_weights(&x, &y[..7].to_vec(), &[1.0; 8], Default::default());
+        assert_eq!(
+            lr.err(),
+            Some(Failed::fit(
+                "Number of rows of X doesn't match number of rows of Y"
+            ))
+        );
+        let ridge =
+            RidgeRegression::fit_with_weights(&x, &y[..7].to_vec(), &[1.0; 8], Default::default());
+        assert_eq!(
+            ridge.err(),
+            Some(Failed::fit("Number of rows in X should = len(y)"))
+        );
 
         // sqrt(1e100) = 1e50 does not fit in f32
         let (x32, y32, _) = test_data::f32_with_offset();
