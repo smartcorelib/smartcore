@@ -292,6 +292,8 @@ impl<
 > RidgeRegression<TX, TY, X, Y>
 {
     /// Fits ridge regression to your data.
+    /// Both solvers build the _MxM_ matrix `X^t X`: memory is `O(M^2)` and time `O(M^3)`, which
+    /// can be costly when the number of features is much larger than the number of observations.
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - target values
     /// * `parameters` - other parameters, use `Default::default()` to set parameters to default values.
