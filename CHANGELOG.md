@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
 
 ### Changed
+- `readers`: **Breaking change:** the `readers` module now needs both the `serde` and `std` features. Builds with `--no-default-features --features serde` do not include `readers` now. Enable `std` too (`--no-default-features --features std,serde`) to keep it. Default builds do not change, because `default` enables `std` (#415).
+- `dataset`: the internal dataset file writes (`serialize_data`) and the ignored `boston` and `digits` refresh tests now need the `std` feature.
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ## [0.8.0] - 2026-12-05

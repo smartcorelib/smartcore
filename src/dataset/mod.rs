@@ -9,12 +9,10 @@ pub mod digits;
 pub mod generator;
 pub mod iris;
 
-use crate::error::Failed;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use crate::numbers::{basenum::Number, realnum::RealNumber};
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::fs::File;
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::io;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::io::prelude::*;
@@ -103,17 +101,22 @@ pub(crate) fn serialize_data<X: Number + RealNumber, Y: RealNumber>(
 /// `wasm32` but 8 bytes on x86-64 — meaning the `.xy` files (generated
 /// on x86-64) could not be parsed under WASM and every dataset test
 /// returned `data.len() == 0`.
-pub(crate) fn deserialize_data(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, usize, usize), Failed> {
+pub(crate) fn deserialize_data(
+    bytes: &[u8],
+) -> Result<(Vec<f32>, Vec<f32>, usize, usize), io::Error> {
     // Header: two u64 fields, each 8 bytes, platform-independent.
     const FIELD_SIZE: usize = core::mem::size_of::<u64>(); // always 8
     const HEADER_LEN: usize = 2 * FIELD_SIZE; // always 16
 
     // Reject obviously-truncated buffers before reading any fields.
     if bytes.len() < HEADER_LEN {
-        return Err(Failed::input(&format!(
-            "deserialize_data: buffer too small for header (need {HEADER_LEN} bytes, got {})",
-            bytes.len()
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "deserialize_data: buffer too small for header (need {HEADER_LEN} bytes, got {})",
+                bytes.len()
+            ),
+        ));
     }
 
     let (num_samples, num_features) = {
@@ -127,26 +130,43 @@ pub(crate) fn deserialize_data(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, usiz
 
     // Guard against integer overflow in num_samples * num_features.
     let num_x_values = num_samples.checked_mul(num_features).ok_or_else(|| {
-        Failed::input("deserialize_data: num_samples * num_features overflows usize")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deserialize_data: num_samples * num_features overflows usize",
+        )
     })?;
 
     // Validate the total byte length before any allocation.
     // Layout: HEADER_LEN + num_x_values * 4 + num_samples * 4
-    let x_bytes = num_x_values
-        .checked_mul(4)
-        .ok_or_else(|| Failed::input("deserialize_data: x byte range overflows usize"))?;
-    let y_bytes = num_samples
-        .checked_mul(4)
-        .ok_or_else(|| Failed::input("deserialize_data: y byte range overflows usize"))?;
+    let x_bytes = num_x_values.checked_mul(4).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deserialize_data: x byte range overflows usize",
+        )
+    })?;
+    let y_bytes = num_samples.checked_mul(4).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "deserialize_data: y byte range overflows usize",
+        )
+    })?;
     let expected_len = HEADER_LEN
         .checked_add(x_bytes)
         .and_then(|n| n.checked_add(y_bytes))
-        .ok_or_else(|| Failed::input("deserialize_data: total expected length overflows usize"))?;
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "deserialize_data: total expected length overflows usize",
+            )
+        })?;
     if bytes.len() < expected_len {
-        return Err(Failed::input(&format!(
-            "deserialize_data: buffer too short (expected {expected_len} bytes, got {})",
-            bytes.len()
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "deserialize_data: buffer too short (expected {expected_len} bytes, got {})",
+                bytes.len()
+            ),
+        ));
     }
 
     let mut x = Vec::with_capacity(num_x_values);
@@ -159,10 +179,13 @@ pub(crate) fn deserialize_data(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, usiz
         buf4.copy_from_slice(&bytes[c..(c + 4)]);
         let v = f32::from_bits(u32::from_le_bytes(buf4));
         if !v.is_finite() {
-            return Err(Failed::input(&format!(
-                "deserialize_data: non-finite value in feature data (bits: {:#010x})",
-                u32::from_le_bytes(buf4)
-            )));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "deserialize_data: non-finite value in feature data (bits: {:#010x})",
+                    u32::from_le_bytes(buf4)
+                ),
+            ));
         }
         x.push(v);
         c += 4;
@@ -172,10 +195,13 @@ pub(crate) fn deserialize_data(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, usiz
         buf4.copy_from_slice(&bytes[c..(c + 4)]);
         let v = f32::from_bits(u32::from_le_bytes(buf4));
         if !v.is_finite() {
-            return Err(Failed::input(&format!(
-                "deserialize_data: non-finite value in target data (bits: {:#010x})",
-                u32::from_le_bytes(buf4)
-            )));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "deserialize_data: non-finite value in target data (bits: {:#010x})",
+                    u32::from_le_bytes(buf4)
+                ),
+            ));
         }
         y.push(v);
         c += 4;
@@ -219,10 +245,7 @@ mod tests {
     #[test]
     fn deserialize_data_too_short() {
         let result = deserialize_data(&[0u8; 4]);
-        assert_eq!(
-            result.unwrap_err().error(),
-            crate::error::FailedError::ParametersError
-        );
+        assert!(result.is_err());
     }
 
     #[cfg_attr(
@@ -255,6 +278,71 @@ mod tests {
         buf[20..24].copy_from_slice(&1.0f32.to_le_bytes()); // y[0] = 1.0
         let result = deserialize_data(&buf);
         assert!(result.is_err());
+    }
+
+    /// Make a buffer that has only the 16-byte header.
+    fn header_only(num_features: u64, num_samples: u64) -> Vec<u8> {
+        let mut buf = vec![0u8; 16];
+        buf[0..8].copy_from_slice(&num_features.to_le_bytes());
+        buf[8..16].copy_from_slice(&num_samples.to_le_bytes());
+        buf
+    }
+
+    fn assert_invalid_data(bytes: &[u8]) {
+        let err = deserialize_data(bytes).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_value_count_overflow() {
+        // num_samples * num_features overflows usize.
+        assert_invalid_data(&header_only(usize::MAX as u64, 2));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_x_byte_overflow() {
+        // num_samples * num_features fits, but times 4 does not.
+        assert_invalid_data(&header_only((usize::MAX / 2) as u64, 1));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_y_byte_overflow() {
+        // No features, so the x byte range is 0, but num_samples * 4 overflows.
+        assert_invalid_data(&header_only(0, (usize::MAX / 2) as u64));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_total_length_overflow() {
+        // x and y byte ranges each fit, but their sum with the header does not.
+        assert_invalid_data(&header_only(1, (usize::MAX / 4) as u64));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn deserialize_data_rejects_non_finite_target() {
+        let mut buf = header_only(1, 1);
+        buf.extend_from_slice(&1.0f32.to_le_bytes()); // x[0] = 1.0
+        buf.extend_from_slice(&f32::INFINITY.to_le_bytes()); // y[0] = inf
+        assert_invalid_data(&buf);
     }
 
     /// Smoke-test that a correctly-formed 1×1 round-trip parses on every
