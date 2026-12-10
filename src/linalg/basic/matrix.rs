@@ -830,7 +830,7 @@ mod tests {
     fn test_display() {
         let x = DenseMatrix::from_2d_array(&[&[1., 2., 3.], &[4., 5., 6.], &[7., 8., 9.]]).unwrap();
 
-        println!("{}", &x);
+        println!("{}", x);
     }
 
     #[test]

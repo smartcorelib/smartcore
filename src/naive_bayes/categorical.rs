@@ -566,7 +566,7 @@ mod tests {
         let y_hat = cnb.predict(&x).unwrap();
         assert_eq!(y_hat, vec![0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1]);
 
-        println!("{}", &cnb);
+        println!("{}", cnb);
     }
 
     #[cfg_attr(
