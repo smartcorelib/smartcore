@@ -312,6 +312,12 @@ impl<
             return Err(Failed::fit("X should have at least one row"));
         }
 
+        if x.iterator(0).any(|v| !v.is_finite())
+            || y.iterator(0).any(|v| !TX::from(*v).unwrap().is_finite())
+        {
+            return Err(Failed::fit("X and y should only contain finite values"));
+        }
+
         // X^t X + alpha*Id is positive definite for any shape when alpha > 0
         // For alpha = 0 the bound n > p is exact with normalize = true (centering removes one degree
         // of freedom); it is deliberately strict for normalize = false, to keep the previous behaviour.
@@ -659,6 +665,28 @@ mod tests {
             assert_eq!(*lr.coefficients().get((1, 0)), 0.);
             assert!(f64::is_finite(*lr.intercept()));
             assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.5);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_rejects_non_finite_data() {
+        let y: Vec<f64> = vec![1., 2., 3., 4.];
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let x =
+                DenseMatrix::from_2d_array(&[&[1., 2.], &[2., bad], &[3., 1.], &[4., 5.]]).unwrap();
+            let err = RidgeRegression::fit(&x, &y, Default::default()).unwrap_err();
+            assert!(err.to_string().contains("finite values"), "{err}");
+
+            let x =
+                DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 3.], &[3., 1.], &[4., 5.]]).unwrap();
+            let mut y_bad = y.clone();
+            y_bad[1] = bad;
+            let err = RidgeRegression::fit(&x, &y_bad, Default::default()).unwrap_err();
+            assert!(err.to_string().contains("finite values"), "{err}");
         }
     }
 
