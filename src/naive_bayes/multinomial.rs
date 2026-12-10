@@ -527,7 +527,7 @@ mod tests {
         );
 
         // test display
-        println!("{}", &nb);
+        println!("{}", nb);
 
         let y_hat = nb.predict(&x).unwrap();
 

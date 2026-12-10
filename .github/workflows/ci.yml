@@ -111,12 +111,10 @@ jobs:
         # `readers` and the dataset file writes need `std`. These builds check
         # that `--features serde` and `--features datasets` compile and lint
         # clean without them, and that `--features std,serde` keeps `readers`.
-        # Clippy runs on the library target only (like `lint.yml`), because
-        # existing test targets have unrelated clippy warnings.
         if: matrix.features == '--features serde' || matrix.features == '--features std,serde' || matrix.features == '--features datasets'
         run: |
           cargo check --no-default-features ${{ matrix.features }} --all-targets
-          cargo clippy --no-default-features ${{ matrix.features }} -- -D warnings
+          cargo clippy --no-default-features ${{ matrix.features }} --all-targets -- -D warnings
       - name: CSV tests
         if: matrix.features == '--features std,serde'
         run: cargo test --no-default-features --features std,serde readers::csv
