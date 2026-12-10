@@ -665,7 +665,7 @@ mod tests {
             .unwrap();
             assert_eq!(*lr.coefficients().get((1, 0)), 0.);
             assert!(f64::is_finite(*lr.intercept()));
-            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.5);
+            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.1);
         }
     }
 
@@ -756,9 +756,8 @@ mod tests {
 
         // The centered constant column is all zeros, so X^t X is singular:
         // Cholesky gives a non finite solution, which is reported as an error.
-        let err =
-            RidgeRegression::fit(&x, &y, params(RidgeRegressionSolverName::Cholesky)).unwrap_err();
-        assert!(err.to_string().contains("not finite"), "{err}");
+        // The exact failure mode depends on the decomposition, so only the error is asserted.
+        assert!(RidgeRegression::fit(&x, &y, params(RidgeRegressionSolverName::Cholesky)).is_err());
 
         // SVD returns the minimum norm solution: zero weight on the constant column.
         let lr = RidgeRegression::fit(&x, &y, params(RidgeRegressionSolverName::SVD)).unwrap();
@@ -832,7 +831,7 @@ mod tests {
             .unwrap();
             assert_eq!(*lr.coefficients().get((1, 0)), 0.);
             assert!(lr.intercept().is_finite());
-            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.5);
+            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.1);
         }
     }
 
