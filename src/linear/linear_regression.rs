@@ -336,7 +336,12 @@ impl<
     /// Fits Linear Regression with a weight for each sample (weighted least squares).
     /// The fit minimizes \\(\sum_i w_i \lVert y_i - x_i W - b \rVert^2\\), as scikit-learn does.
     /// A row with weight 0 is removed before the fit. Multiplying all weights by the same factor does not change the result.
-    /// The checks on the number of rows count only the rows with a positive weight.
+    /// The checks on the number of rows count only the rows with a positive weight. Rows with weight 0 are not read,
+    /// so they can contain any value. A value that is not finite in a row with a positive weight returns an error.
+    /// With the QR solver, linearly dependent columns (for example a repeated column) give the error "Matrix is rank
+    /// deficient." only when the decomposition detects them, which it does not always do. This is the same solver as in
+    /// `fit`, but the weighted fit centers the data, so the result for the same data can differ from `fit`. Use the SVD
+    /// solver for such data: it returns the minimum norm solution.
     /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - _NxK_ matrix with _N_ observations and _K_ target values in each observation.
@@ -961,6 +966,36 @@ mod tests {
         assert!((lr.intercept() - 2.8640025398).abs() < 1e-9);
     }
 
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_rank_deficient_qr() {
+        // A repeated column, for data where the QR decomposition detects it: with unit weights,
+        // QR returns the same error as `fit`. The detection does not always happen (it needs an
+        // exact zero), and the weighted fit centers the data while `fit` adds an intercept column,
+        // so for other data the two can differ. Those cases are not tested here.
+        let parameters =
+            LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::QR);
+        let y = test_data::Y[..6].to_vec();
+        for column in [
+            [0.13, 0.71, 1.9, 2.2, 3.7, 4.1],
+            [1.1, 2.3, 2.9, 4.7, 5.2, 6.6],
+        ] {
+            let x = DenseMatrix::from_iterator(
+                (0..6).flat_map(|i| [column[i], column[i], test_data::X[i][1]]),
+                6,
+                3,
+                0,
+            );
+            let lr = LinearRegression::fit(&x, &y, parameters.clone());
+            let weighted =
+                LinearRegression::fit_with_weights(&x, &y, &[1.0; 6], parameters.clone());
+            assert!(lr.is_err(), "column {column:?}");
+            assert_eq!(weighted.err(), lr.err(), "column {column:?}");
+        }
+    }
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test

@@ -1147,6 +1147,8 @@ mod tests {
                 vec![0.0, 0.0, 0.0],
                 "Sum of sample weights must be positive",
             ),
+            // each weight is finite, but the sum is not
+            (vec![1e308; 3], "Sum of sample weights must be finite"),
         ];
         for (weights, msg) in cases {
             let result =

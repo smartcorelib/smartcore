@@ -62,9 +62,6 @@ impl<'a> WeightedRows<'a> {
     pub(crate) fn new(weights: &'a [f64], n_rows: usize) -> Result<Self, Failed> {
         validate_sample_weights(weights, n_rows)?;
         let sum: f64 = weights.iter().sum();
-        if !sum.is_finite() {
-            return Err(Failed::fit("Sum of sample weights must be finite"));
-        }
         let rows = (0..n_rows).filter(|&i| weights[i] > 0.0).collect();
         Ok(Self { weights, rows, sum })
     }
@@ -72,6 +69,11 @@ impl<'a> WeightedRows<'a> {
     /// Number of rows with a positive weight.
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The indices of the rows with a positive weight.
+    pub(crate) fn indices(&self) -> &[usize] {
+        &self.rows
     }
 
     /// Returns the rows of `m` with a positive weight, with row `i` multiplied by `sqrt(w_i)`.
@@ -359,6 +361,87 @@ mod tests {
         }
     }
 
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn non_finite_values_in_zero_weight_rows_are_ignored() {
+        // row 4 has weight 0 and is removed: any value in it gives the same result as without the row
+        let mut weights = test_data::WEIGHTS;
+        weights[4] = 0.0;
+        let keep: Vec<usize> = (0..8).filter(|&i| i != 4).collect();
+        let x_kept =
+            DenseMatrix::from_iterator(keep.iter().flat_map(|&i| test_data::X[i]), 7, 3, 0);
+        let y_kept: Vec<f64> = keep.iter().map(|&i| test_data::Y[i]).collect();
+        let w_kept: Vec<f64> = keep.iter().map(|&i| weights[i]).collect();
+        let lr_kept =
+            LinearRegression::fit_with_weights(&x_kept, &y_kept, &w_kept, Default::default())
+                .unwrap();
+        let ridge_kept =
+            RidgeRegression::fit_with_weights(&x_kept, &y_kept, &w_kept, Default::default())
+                .unwrap();
+        let coefficients = |m: &DenseMatrix<f64>| m.iterator(0).copied().collect::<Vec<f64>>();
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut rows = test_data::X;
+            rows[4][1] = bad;
+            let x = DenseMatrix::from_iterator(rows.iter().flatten().copied(), 8, 3, 0);
+            let mut y = test_data::Y.to_vec();
+            for (x, y) in [
+                (&x, &y.clone()),
+                (&test_data::x(), &{
+                    y[4] = bad;
+                    y.clone()
+                }),
+            ] {
+                let lr =
+                    LinearRegression::fit_with_weights(x, y, &weights, Default::default()).unwrap();
+                test_data::assert_close(
+                    lr.coefficients().iterator(0).copied(),
+                    &coefficients(lr_kept.coefficients()),
+                    0.0,
+                );
+                assert_eq!(lr.intercept(), lr_kept.intercept());
+                let ridge =
+                    RidgeRegression::fit_with_weights(x, y, &weights, Default::default()).unwrap();
+                test_data::assert_close(
+                    ridge.coefficients().iterator(0).copied(),
+                    &coefficients(ridge_kept.coefficients()),
+                    0.0,
+                );
+                assert_eq!(ridge.intercept(), ridge_kept.intercept());
+            }
+
+            // in a row with a positive weight, Ridge returns the error of `fit`. LinearRegression
+            // returns its error for data that is not finite after weighting (`fit` has no check).
+            let lr = LinearRegression::fit_with_weights(
+                &x,
+                &test_data::Y.to_vec(),
+                &test_data::WEIGHTS,
+                Default::default(),
+            );
+            assert_eq!(
+                lr.err(),
+                Some(Failed::fit("The weighted data is not finite"))
+            );
+            let ridge = RidgeRegression::fit_with_weights(
+                &x,
+                &test_data::Y.to_vec(),
+                &test_data::WEIGHTS,
+                Default::default(),
+            );
+            assert_eq!(
+                ridge.err(),
+                Some(Failed::fit("X and y should only contain finite values"))
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
     #[test]
     fn both_models_validate_weights() {
         let (x, y) = (test_data::x(), test_data::Y.to_vec());

@@ -87,8 +87,13 @@ pub(crate) fn validate_sample_weights(sample_weights: &[f64], n_rows: usize) -> 
             "Sample weights must be finite and non-negative",
         ));
     }
-    if sample_weights.iter().sum::<f64>() <= 0.0 {
+    let sum: f64 = sample_weights.iter().sum();
+    if sum <= 0.0 {
         return Err(Failed::fit("Sum of sample weights must be positive"));
+    }
+    // each weight is finite, but the sum can overflow, for example with weights of 1e308
+    if !sum.is_finite() {
+        return Err(Failed::fit("Sum of sample weights must be finite"));
     }
     Ok(())
 }

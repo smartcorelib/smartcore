@@ -1317,6 +1317,8 @@ mod tests {
             (nan, not_finite_or_negative),
             (inf, not_finite_or_negative),
             (vec![0.0; 20], "Sum of sample weights must be positive"),
+            // each weight is finite, but the sum is not
+            (vec![1e308; 20], "Sum of sample weights must be finite"),
         ];
         for (weights, msg) in cases {
             let result =

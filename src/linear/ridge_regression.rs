@@ -417,9 +417,10 @@ impl<
     /// With `normalize = true`, a column that is constant on the rows with a positive weight is only centered, and its
     /// coefficient is 0, as in `fit`.
     ///
-    /// The checks are the same as in `fit`: `alpha` must be finite and >= 0, and `x` and `y` must be finite, also in
-    /// rows with weight 0. With `alpha > 0`, fewer rows than columns are allowed. With `alpha = 0`, the number of rows
-    /// with a positive weight must be larger than the number of columns, and the error shows this number as `n_samples`.
+    /// The checks are the same as in `fit`: `alpha` must be finite and >= 0, and `x` and `y` must be finite in the rows
+    /// with a positive weight. Rows with weight 0 are removed before the checks, so they can contain any value.
+    /// With `alpha > 0`, fewer rows than columns are allowed. With `alpha = 0`, the number of rows with a positive weight
+    /// must be larger than the number of columns, and the error shows this number as `n_samples`.
     /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - target values
@@ -466,25 +467,26 @@ impl<
             return Err(Failed::fit("X should have at least one row"));
         }
 
-        if x.iterator(0).any(|v| !v.is_finite())
-            || y.iterator(0)
-                .any(|v| !TX::from(*v).is_some_and(|v| v.is_finite()))
-        {
+        if y.shape() != n {
+            return Err(Failed::fit("Number of rows in X should = len(y)"));
+        }
+
+        // rows with weight 0 are removed, so only the other rows are checked and counted
+        let rows = WeightedRows::new(sample_weights, n)?;
+        let finite = |i: usize| {
+            (0..p).all(|j| x.get((i, j)).is_finite())
+                && TX::from(*y.get(i)).is_some_and(|v| v.is_finite())
+        };
+        if !rows.indices().iter().all(|&i| finite(i)) {
             return Err(Failed::fit("X and y should only contain finite values"));
         }
 
-        let rows = WeightedRows::new(sample_weights, n)?;
-        // only the rows with a positive weight count
         let n_samples = rows.len();
         if n_samples <= p && parameters.alpha == TX::zero() {
             return Err(Failed::fit(&format!(
                 "The system is underdetermined: n_samples = {n_samples}, n_features = {p}. \
                  Need n_samples >= n_features + 1 when alpha = 0."
             )));
-        }
-
-        if y.shape() != n {
-            return Err(Failed::fit("Number of rows in X should = len(y)"));
         }
 
         let y_column: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), n, 1)?;
@@ -1278,15 +1280,14 @@ mod tests {
             Some(Failed::fit("X should have at least one row"))
         );
 
-        // a non-finite value is an error, also in a row with weight 0
+        // a non-finite value in a row with a positive weight is an error, as in `fit`
         let x_nan = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.], &[4., f64::NAN], &[5., 1.]])
             .unwrap();
-        let not_finite = Some(Failed::fit("X and y should only contain finite values"));
         let result = assert_weighted_as_repeated(&x_nan, &y, &[1; 4], Default::default());
-        assert_eq!(result.err(), not_finite);
-        let result =
-            Model::fit_with_weights(&x_nan, &y.to_vec(), &[1., 1., 0., 1.], Default::default());
-        assert_eq!(result.err(), not_finite);
+        assert_eq!(
+            result.err(),
+            Some(Failed::fit("X and y should only contain finite values"))
+        );
     }
 
     #[cfg_attr(

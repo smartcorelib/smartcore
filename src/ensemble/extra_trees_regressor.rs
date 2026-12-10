@@ -381,6 +381,8 @@ mod tests {
             (vec![1.0, f64::NAN, 3.0], not_finite_or_negative),
             (vec![1.0, f64::INFINITY, 3.0], not_finite_or_negative),
             (vec![0.0, 0.0, 0.0], zero_sum),
+            // each weight is finite, but the sum is not
+            (vec![1e308; 3], "Sum of sample weights must be finite"),
         ];
         for (weights, msg) in cases {
             let result =

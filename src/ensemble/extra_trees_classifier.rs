@@ -818,6 +818,12 @@ mod tests {
                 ExtraTreesClassifier::fit_with_weights(&x, &y, &weights, parameters.clone());
             assert!(result.is_err(), "weights: {weights:?}");
         }
+        // each weight is finite, but the sum is not
+        let result = ExtraTreesClassifier::fit_with_weights(&x, &y, &[1e308; 20], parameters);
+        assert_eq!(
+            result.err(),
+            Some(Failed::fit("Sum of sample weights must be finite"))
+        );
     }
 
     #[cfg_attr(
