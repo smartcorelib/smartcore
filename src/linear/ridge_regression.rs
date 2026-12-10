@@ -689,6 +689,44 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn ridge_f64_inexact_constant_column() {
+        // The mean of ten 0.1 is 0.09999999999999999, so centering alone leaves ~1e-17 noise.
+        let n = 10;
+        let rows: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64, 0.1]).collect();
+        let rows: Vec<&[f64]> = rows.iter().map(|r| r.as_slice()).collect();
+        let x = DenseMatrix::from_2d_array(&rows).unwrap();
+        let y: Vec<f64> = (0..n).map(|i| 2. * i as f64).collect();
+        let fit = |solver, alpha| {
+            RidgeRegression::fit(
+                &x,
+                &y,
+                RidgeRegressionParameters {
+                    solver,
+                    alpha,
+                    normalize: true,
+                },
+            )
+        };
+
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            let lr = fit(solver, 0.1).unwrap();
+            assert_eq!(*lr.coefficients().get((1, 0)), 0.);
+        }
+
+        assert!(fit(RidgeRegressionSolverName::Cholesky, 0.).is_err());
+        let lr = fit(RidgeRegressionSolverName::SVD, 0.).unwrap();
+        assert_eq!(*lr.coefficients().get((1, 0)), 0.);
+        assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn ridge_f32_constant_column_gets_zero_coefficient() {
         // 0.1 is not exactly representable in f32: the column must still count as constant.
         let n = 10;
