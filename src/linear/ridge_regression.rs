@@ -389,18 +389,26 @@ impl<
     }
 
     fn rescale_x(x: &X) -> (X, Vec<TX>, Vec<TX>) {
-        let col_mean: Vec<TX> = x
+        let mut col_mean: Vec<TX> = x
             .mean_by(0)
             .iter()
             .map(|&v| TX::from_f64(v).unwrap())
             .collect();
-        let col_std: Vec<TX> = x
+        let mut col_std: Vec<TX> = x
             .std_dev(0)
             .iter()
             .map(|&v| TX::from_f64(v).unwrap())
-            // a column with zero variance is only centered, as in `StandardScaler`
-            .map(|v| if v > TX::zero() { v } else { TX::one() })
             .collect();
+
+        // A column with zero variance is only centered, as in `StandardScaler`. Its mean is taken
+        // from the data so that it is centered to exactly 0 (the computed mean can be off by an ulp).
+        for (j, (mean, std)) in col_mean.iter_mut().zip(col_std.iter_mut()).enumerate() {
+            if *std > TX::zero() {
+                continue;
+            }
+            *mean = *x.get((0, j));
+            *std = TX::one();
+        }
 
         let mut scaled_x = x.clone();
         scaled_x.scale_mut(&col_mean, &col_std, 0);
