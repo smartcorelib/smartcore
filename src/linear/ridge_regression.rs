@@ -713,6 +713,89 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn ridge_fewer_rows_than_columns_without_normalize() {
+        // Without normalization the model solves (X^t X + alpha*Id) w = X^t y, with no intercept.
+        let x = DenseMatrix::from_2d_array(&[
+            &[1., 2., 0.5, 4.],
+            &[2., 1., 1.5, 0.],
+            &[4., 3., 2.5, 1.],
+        ])
+        .unwrap();
+        let y: Vec<f64> = vec![1., 3., 2.];
+        let alpha = 0.5;
+        let (n, p) = x.shape();
+
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            let lr = RidgeRegression::fit(
+                &x,
+                &y,
+                RidgeRegressionParameters {
+                    solver: solver.clone(),
+                    alpha,
+                    normalize: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(*lr.intercept(), 0.);
+            let w = |k: usize| *lr.coefficients().get((k, 0));
+            for j in 0..p {
+                let lhs: f64 = (0..p)
+                    .map(|k| (0..n).map(|i| x.get((i, j)) * x.get((i, k))).sum::<f64>() * w(k))
+                    .sum::<f64>()
+                    + alpha * w(j);
+                let rhs: f64 = (0..n).map(|i| x.get((i, j)) * y[i]).sum();
+                assert!((lhs - rhs).abs() < 1e-8, "{solver:?} column {j}");
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_f32_fewer_rows_than_columns() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1f32, 2., 0.5, 4.],
+            &[2., 1., 1.5, 0.],
+            &[4., 3., 2.5, 1.],
+        ])
+        .unwrap();
+        let y: Vec<f32> = vec![1., 3., 2.];
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            for normalize in [true, false] {
+                let lr = RidgeRegression::fit(
+                    &x,
+                    &y,
+                    RidgeRegressionParameters {
+                        solver: solver.clone(),
+                        alpha: 1e-3,
+                        normalize,
+                    },
+                )
+                .unwrap();
+                assert!(lr.coefficients().iterator(0).all(|v| v.is_finite()));
+                assert!(lr.intercept().is_finite());
+                // A tiny penalty with n < p interpolates the training data.
+                assert!(
+                    mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.05,
+                    "{solver:?} normalize={normalize}"
+                );
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(feature = "serde")]
     fn serde() {
         let x = DenseMatrix::from_2d_array(&[
