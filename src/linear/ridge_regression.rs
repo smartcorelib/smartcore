@@ -461,6 +461,7 @@ mod tests {
     use crate::linalg::basic::arrays::{Array, ArrayView1, ArrayView2};
     use crate::linalg::basic::matrix::DenseMatrix;
     use crate::metrics::mean_absolute_error;
+    use crate::numbers::floatnum::FloatNumber;
 
     #[test]
     fn search_parameters() {
@@ -688,6 +689,55 @@ mod tests {
             let err = RidgeRegression::fit(&x, &y_bad, Default::default()).unwrap_err();
             assert!(err.to_string().contains("finite values"), "{err}");
         }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_near_constant_columns_get_zero_coefficient() {
+        fn check<T: FloatNumber + RealNumber>(c: T) {
+            let n = 12;
+            let rows: Vec<Vec<T>> = (0..n).map(|i| vec![T::from_usize(i).unwrap(), c]).collect();
+            let rows: Vec<&[T]> = rows.iter().map(|r| r.as_slice()).collect();
+            let x = DenseMatrix::from_2d_array(&rows).unwrap();
+            let y: Vec<T> = (0..n).map(|i| T::from_usize(2 * i).unwrap()).collect();
+            for solver in [
+                RidgeRegressionSolverName::Cholesky,
+                RidgeRegressionSolverName::SVD,
+            ] {
+                let params = RidgeRegressionParameters {
+                    solver,
+                    alpha: T::from_f64(0.1).unwrap(),
+                    normalize: true,
+                };
+                let lr = RidgeRegression::fit(&x, &y, params).unwrap();
+                assert_eq!(*lr.coefficients().get((1, 0)), T::zero(), "constant {c:?}");
+                assert!(lr.intercept().is_finite());
+            }
+        }
+        for c in [0.1, 1. / 3., 1e9 + 0.1, 1e15 + 0.3, -7.77, 1e-12] {
+            check::<f64>(c);
+        }
+        for c in [0.1, 1. / 3., 1e5 + 0.1, 1e7 + 0.3, -7.77, 1e-12] {
+            check::<f32>(c);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ridge_single_row_with_normalize() {
+        // With n = 1 every column is constant: weights are 0 and the intercept is y.
+        let x = DenseMatrix::from_2d_array(&[&[1.5, -2.]]).unwrap();
+        let y: Vec<f64> = vec![3.];
+        let lr = RidgeRegression::fit(&x, &y, RidgeRegressionParameters::default().with_alpha(0.5))
+            .unwrap();
+        assert!(lr.coefficients().iterator(0).all(|&w| w == 0.));
+        assert_eq!(*lr.intercept(), 3.);
     }
 
     #[cfg_attr(
