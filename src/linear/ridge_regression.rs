@@ -681,6 +681,38 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn ridge_f32_constant_column_gets_zero_coefficient() {
+        // 0.1 is not exactly representable in f32: the column must still count as constant.
+        let n = 10;
+        let rows: Vec<Vec<f32>> = (0..n).map(|i| vec![i as f32, 0.1]).collect();
+        let rows: Vec<&[f32]> = rows.iter().map(|r| r.as_slice()).collect();
+        let x = DenseMatrix::from_2d_array(&rows).unwrap();
+        let y: Vec<f32> = (0..n).map(|i| 2. * i as f32).collect();
+        for solver in [
+            RidgeRegressionSolverName::Cholesky,
+            RidgeRegressionSolverName::SVD,
+        ] {
+            let lr = RidgeRegression::fit(
+                &x,
+                &y,
+                RidgeRegressionParameters {
+                    solver,
+                    alpha: 0.1,
+                    normalize: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(*lr.coefficients().get((1, 0)), 0.);
+            assert!(lr.intercept().is_finite());
+            assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 0.5);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(feature = "serde")]
     fn serde() {
         let x = DenseMatrix::from_2d_array(&[
