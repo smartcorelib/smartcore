@@ -39,8 +39,8 @@ typetag = { version = "0.2", optional = true }
 [features]
 # `std` stays on by default so ordinary builds keep ndarray's standard-library
 # support when `ndarray-bindings` is enabled. Weak forwarding (`ndarray?/std`)
-# does not activate the optional ndarray dependency by itself. `std` only
-# controls ndarray's standard-library support; smartcore itself is not
+# does not activate the optional ndarray dependency by itself. The std feature also gates dataset file writes.
+# Smartcore itself is not
 # `no_std`. serde and rand stay opt-in, which keeps the default dependency set
 # WASM-compatible.
 default = ["std"]
@@ -50,6 +50,7 @@ default = ["std"]
 std = ["ndarray?/std"]
 
 # Enable serde Serialize/Deserialize for models and related types.
+# With default features disabled, enable both serde and std to import readers.
 # Also enables typetag on non-wasm targets for trait object serialization.
 serde = ["dep:serde", "dep:typetag"]
 

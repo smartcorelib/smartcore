@@ -9,12 +9,14 @@ pub mod digits;
 pub mod generator;
 pub mod iris;
 
-#[cfg(not(target_arch = "wasm32"))]
+use crate::error::Failed;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use crate::numbers::{basenum::Number, realnum::RealNumber};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::fs::File;
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::io;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::io::prelude::*;
 
 /// Dataset
@@ -55,7 +57,7 @@ impl<X, Y> Dataset<X, Y> {
 }
 
 // Running this in wasm throws: operation not supported on this platform.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 #[expect(dead_code)]
 pub(crate) fn serialize_data<X: Number + RealNumber, Y: RealNumber>(
     dataset: &Dataset<X, Y>,
@@ -101,22 +103,17 @@ pub(crate) fn serialize_data<X: Number + RealNumber, Y: RealNumber>(
 /// `wasm32` but 8 bytes on x86-64 — meaning the `.xy` files (generated
 /// on x86-64) could not be parsed under WASM and every dataset test
 /// returned `data.len() == 0`.
-pub(crate) fn deserialize_data(
-    bytes: &[u8],
-) -> Result<(Vec<f32>, Vec<f32>, usize, usize), io::Error> {
+pub(crate) fn deserialize_data(bytes: &[u8]) -> Result<(Vec<f32>, Vec<f32>, usize, usize), Failed> {
     // Header: two u64 fields, each 8 bytes, platform-independent.
-    const FIELD_SIZE: usize = std::mem::size_of::<u64>(); // always 8
+    const FIELD_SIZE: usize = core::mem::size_of::<u64>(); // always 8
     const HEADER_LEN: usize = 2 * FIELD_SIZE; // always 16
 
     // Reject obviously-truncated buffers before reading any fields.
     if bytes.len() < HEADER_LEN {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "deserialize_data: buffer too small for header (need {HEADER_LEN} bytes, got {})",
-                bytes.len()
-            ),
-        ));
+        return Err(Failed::input(&format!(
+            "deserialize_data: buffer too small for header (need {HEADER_LEN} bytes, got {})",
+            bytes.len()
+        )));
     }
 
     let (num_samples, num_features) = {
@@ -130,43 +127,26 @@ pub(crate) fn deserialize_data(
 
     // Guard against integer overflow in num_samples * num_features.
     let num_x_values = num_samples.checked_mul(num_features).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "deserialize_data: num_samples * num_features overflows usize",
-        )
+        Failed::input("deserialize_data: num_samples * num_features overflows usize")
     })?;
 
     // Validate the total byte length before any allocation.
     // Layout: HEADER_LEN + num_x_values * 4 + num_samples * 4
-    let x_bytes = num_x_values.checked_mul(4).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "deserialize_data: x byte range overflows usize",
-        )
-    })?;
-    let y_bytes = num_samples.checked_mul(4).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "deserialize_data: y byte range overflows usize",
-        )
-    })?;
+    let x_bytes = num_x_values
+        .checked_mul(4)
+        .ok_or_else(|| Failed::input("deserialize_data: x byte range overflows usize"))?;
+    let y_bytes = num_samples
+        .checked_mul(4)
+        .ok_or_else(|| Failed::input("deserialize_data: y byte range overflows usize"))?;
     let expected_len = HEADER_LEN
         .checked_add(x_bytes)
         .and_then(|n| n.checked_add(y_bytes))
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "deserialize_data: total expected length overflows usize",
-            )
-        })?;
+        .ok_or_else(|| Failed::input("deserialize_data: total expected length overflows usize"))?;
     if bytes.len() < expected_len {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "deserialize_data: buffer too short (expected {expected_len} bytes, got {})",
-                bytes.len()
-            ),
-        ));
+        return Err(Failed::input(&format!(
+            "deserialize_data: buffer too short (expected {expected_len} bytes, got {})",
+            bytes.len()
+        )));
     }
 
     let mut x = Vec::with_capacity(num_x_values);
@@ -179,13 +159,10 @@ pub(crate) fn deserialize_data(
         buf4.copy_from_slice(&bytes[c..(c + 4)]);
         let v = f32::from_bits(u32::from_le_bytes(buf4));
         if !v.is_finite() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "deserialize_data: non-finite value in feature data (bits: {:#010x})",
-                    u32::from_le_bytes(buf4)
-                ),
-            ));
+            return Err(Failed::input(&format!(
+                "deserialize_data: non-finite value in feature data (bits: {:#010x})",
+                u32::from_le_bytes(buf4)
+            )));
         }
         x.push(v);
         c += 4;
@@ -195,13 +172,10 @@ pub(crate) fn deserialize_data(
         buf4.copy_from_slice(&bytes[c..(c + 4)]);
         let v = f32::from_bits(u32::from_le_bytes(buf4));
         if !v.is_finite() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "deserialize_data: non-finite value in target data (bits: {:#010x})",
-                    u32::from_le_bytes(buf4)
-                ),
-            ));
+            return Err(Failed::input(&format!(
+                "deserialize_data: non-finite value in target data (bits: {:#010x})",
+                u32::from_le_bytes(buf4)
+            )));
         }
         y.push(v);
         c += 4;
@@ -245,7 +219,10 @@ mod tests {
     #[test]
     fn deserialize_data_too_short() {
         let result = deserialize_data(&[0u8; 4]);
-        assert!(result.is_err());
+        assert_eq!(
+            result.unwrap_err().error(),
+            crate::error::FailedError::ParametersError
+        );
     }
 
     #[cfg_attr(

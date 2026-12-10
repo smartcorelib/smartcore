@@ -55,6 +55,7 @@ jobs:
         platform: [{ os: "ubuntu" }]
         features:
           - "--features serde"
+          - "--features std,serde"
           - "--features datasets"
           - "--features ndarray-bindings"
           - "--features std,ndarray-bindings"
@@ -104,6 +105,9 @@ jobs:
       - name: Tests
         if: matrix.features == '--features ndarray-bindings' || matrix.features == '--features std,ndarray-bindings' || contains(matrix.features, 'lazy-normalization') || matrix.features == '--features datasets'
         run: cargo test --no-default-features ${{ matrix.features }}
+      - name: CSV tests
+        if: matrix.features == '--features std,serde'
+        run: cargo test --no-default-features --features std,serde readers::csv
       - name: Explicit std does not activate ndarray
         if: matrix.features == ''
         run: cargo build --no-default-features --features std
