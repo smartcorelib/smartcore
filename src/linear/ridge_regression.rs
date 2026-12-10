@@ -95,6 +95,7 @@ pub struct RidgeRegressionParameters<T: Number + RealNumber> {
     /// by subtracting the mean and dividing by the standard deviation.
     /// A column with zero variance is only centered, and its coefficient is 0.
     /// If false, the model has no intercept: the intercept is 0.
+    /// `fit_intercept` is planned, see #552.
     pub normalize: bool,
 }
 
@@ -215,6 +216,7 @@ impl<T: Number + RealNumber> RidgeRegressionParameters<T> {
     }
     /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
     /// If False, the model has no intercept: the intercept is 0.
+    /// `fit_intercept` is planned, see #552.
     pub fn with_normalize(mut self, normalize: bool) -> Self {
         self.normalize = normalize;
         self
@@ -311,6 +313,8 @@ impl<
         }
 
         // X^t X + alpha*Id is positive definite for any shape when alpha > 0
+        // For alpha = 0 the bound n > p is exact with normalize = true (centering removes one degree
+        // of freedom); it is deliberately strict for normalize = false, to keep the previous behaviour.
         if n <= p && parameters.alpha == TX::zero() {
             return Err(Failed::fit(&format!(
                 "The system is underdetermined: n_samples = {n}, n_features = {p}. \
