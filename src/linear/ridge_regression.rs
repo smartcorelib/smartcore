@@ -68,6 +68,7 @@ use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::linalg::traits::cholesky::CholeskyDecomposable;
 use crate::linalg::traits::svd::SVDDecomposable;
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator, conversion_error};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 
@@ -343,18 +344,7 @@ impl<
 
         let (w, b) = if parameters.normalize {
             let (scaled_x, col_mean, col_std) = Self::rescale_x(x);
-            let x_t = scaled_x.transpose();
-            let x_t_y = x_t.matmul(&y_column);
-            let mut x_t_x = x_t.matmul(&scaled_x);
-
-            for i in 0..p {
-                x_t_x.add_element_mut((i, i), parameters.alpha);
-            }
-
-            let mut w = match parameters.solver {
-                RidgeRegressionSolverName::Cholesky => x_t_x.cholesky_solve_mut(x_t_y)?,
-                RidgeRegressionSolverName::SVD => x_t_x.svd_solve_mut(x_t_y)?,
-            };
+            let mut w = Self::solve_penalized(&scaled_x, y_column, &parameters)?;
 
             for (i, col_std_i) in col_std.iter().enumerate().take(p) {
                 w.set((i, 0), *w.get((i, 0)) / *col_std_i);
@@ -370,18 +360,7 @@ impl<
 
             (w, b)
         } else {
-            let x_t = x.transpose();
-            let x_t_y = x_t.matmul(&y_column);
-            let mut x_t_x = x_t.matmul(x);
-
-            for i in 0..p {
-                x_t_x.add_element_mut((i, i), parameters.alpha);
-            }
-
-            let w = match parameters.solver {
-                RidgeRegressionSolverName::Cholesky => x_t_x.cholesky_solve_mut(x_t_y)?,
-                RidgeRegressionSolverName::SVD => x_t_x.svd_solve_mut(x_t_y)?,
-            };
+            let w = Self::solve_penalized(x, y_column, &parameters)?;
 
             (w, TX::zero())
         };
@@ -427,6 +406,141 @@ impl<
         (scaled_x, col_mean, col_std)
     }
 
+    /// Fits ridge regression with a weight for each sample.
+    /// The fit minimizes \\(\sum_i w_i (y_i - x_i \beta - \beta_0)^2 + \alpha \lVert \beta \rVert_2^2\\), as scikit-learn `Ridge` does.
+    /// The weights are not rescaled: multiplying all weights by 2 has the same effect as dividing `alpha` by 2.
+    /// A row with weight 0 is removed before the fit.
+    ///
+    /// With `normalize = true`, `x` is centered and scaled with the weighted mean and the weighted standard deviation
+    /// of each column, `y` is centered with its weighted mean, and the intercept is computed from these means.
+    /// With `normalize = false`, the intercept is 0, as in `fit`.
+    /// With `normalize = true`, a column that is constant on the rows with a positive weight is only centered, and its
+    /// coefficient is 0, as in `fit`.
+    ///
+    /// The checks are the same as in `fit`: `alpha` must be finite and >= 0, and `x` and `y` must be finite in the rows
+    /// with a positive weight. Rows with weight 0 are removed before the checks, so they can contain any value.
+    /// With `alpha > 0`, fewer rows than columns are allowed. With `alpha = 0`, the number of rows with a positive weight
+    /// must be larger than the number of columns, and the error shows this number as `n_samples`.
+    /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
+    /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
+    /// * `y` - target values
+    /// * `sample_weights` - _N_ weights, one for each row of `x`. The weights must be finite and non-negative, and their sum must be positive and finite.
+    /// * `parameters` - other parameters, use `Default::default()` to set parameters to default values.
+    ///
+    /// ```
+    /// use smartcore::linalg::basic::arrays::Array;
+    /// use smartcore::linalg::basic::matrix::DenseMatrix;
+    /// use smartcore::linear::ridge_regression::*;
+    ///
+    /// let x: DenseMatrix<f64> =
+    ///     DenseMatrix::from_2d_array(&[&[1.0, 2.0], &[2.0, 0.5], &[3.0, 3.5], &[4.0, 1.0]]).unwrap();
+    /// let y: Vec<f64> = vec![1.0, 5.5, 0.5, 8.0];
+    /// let weights = [0.5, 2.0, 1.0, 3.0];
+    ///
+    /// let ridge = RidgeRegression::fit_with_weights(
+    ///     &x,
+    ///     &y,
+    ///     &weights,
+    ///     RidgeRegressionParameters::default().with_alpha(0.5),
+    /// )
+    /// .unwrap();
+    /// // scikit-learn 1.9.1: Ridge(alpha=0.5) with sample_weight on StandardScaler().fit(x, sample_weight=weights) data,
+    /// // coefficient divided by the scale of the column
+    /// assert!((ridge.coefficients().get((0, 0)) - 1.5918367347).abs() < 1e-8);
+    /// let y_hat = ridge.predict(&x).unwrap();
+    /// assert_eq!(y_hat.len(), 4);
+    /// ```
+    pub fn fit_with_weights(
+        x: &X,
+        y: &Y,
+        sample_weights: &[f64],
+        parameters: RidgeRegressionParameters<TX>,
+    ) -> Result<RidgeRegression<TX, TY, X, Y>, Failed> {
+        let (n, p) = x.shape();
+
+        // the same checks and messages as `fit`
+        if !parameters.alpha.is_finite() || parameters.alpha < TX::zero() {
+            return Err(Failed::fit("alpha should be finite and >= 0"));
+        }
+
+        if n == 0 {
+            return Err(Failed::fit("X should have at least one row"));
+        }
+
+        if y.shape() != n {
+            return Err(Failed::fit("Number of rows in X should = len(y)"));
+        }
+
+        // rows with weight 0 are removed, so only the other rows are checked and counted
+        let rows = WeightedRows::new(sample_weights, n)?;
+        let finite = |i: usize| {
+            (0..p).all(|j| x.get((i, j)).is_finite())
+                && TX::from(*y.get(i)).is_some_and(|v| v.is_finite())
+        };
+        if !rows.indices().iter().all(|&i| finite(i)) {
+            return Err(Failed::fit("X and y should only contain finite values"));
+        }
+
+        let n_samples = rows.len();
+        if n_samples <= p && parameters.alpha == TX::zero() {
+            return Err(Failed::fit(&format!(
+                "The system is underdetermined: n_samples = {n_samples}, n_features = {p}. \
+                 Need n_samples >= n_features + 1 when alpha = 0."
+            )));
+        }
+
+        let y_column: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), n, 1)?;
+        // Without normalize, nothing is centered and the means are 0 and the std is 1
+        let normalize = parameters.normalize;
+        let (x_w, col_mean, col_std): (X, _, _) = rows.transform(x, normalize, normalize)?;
+        let (y_w, y_mean, _): (X, _, _) = rows.transform(&y_column, normalize, false)?;
+
+        let mut w = Self::solve_penalized(&x_w, y_w, &parameters)?;
+
+        // in f64, so the intercept is rounded only once
+        let mut b = y_mean[0];
+        for j in 0..p {
+            let std_j = TX::from_f64(col_std[j]).ok_or_else(conversion_error)?;
+            w.set((j, 0), *w.get((j, 0)) / std_j);
+            b -= w.get((j, 0)).to_f64().ok_or_else(conversion_error)? * col_mean[j];
+        }
+        let b = TX::from_f64(b).ok_or_else(conversion_error)?;
+
+        if !b.is_finite() || w.iterator(0).any(|v| !v.is_finite()) {
+            return Err(Failed::fit(
+                "The solution is not finite. The system is singular: increase alpha.",
+            ));
+        }
+
+        Ok(RidgeRegression {
+            intercept: Some(b),
+            coefficients: Some(w),
+            _phantom_ty: PhantomData,
+            _phantom_y: PhantomData,
+        })
+    }
+
+    /// Solves (X^t X + alpha*Id) w = X^t y. `fit` and `fit_with_weights` use it.
+    fn solve_penalized(
+        x: &X,
+        y_column: X,
+        parameters: &RidgeRegressionParameters<TX>,
+    ) -> Result<X, Failed> {
+        let (_, p) = x.shape();
+        let x_t = x.transpose();
+        let x_t_y = x_t.matmul(&y_column);
+        let mut x_t_x = x_t.matmul(x);
+
+        for i in 0..p {
+            x_t_x.add_element_mut((i, i), parameters.alpha);
+        }
+
+        match parameters.solver {
+            RidgeRegressionSolverName::Cholesky => x_t_x.cholesky_solve_mut(x_t_y),
+            RidgeRegressionSolverName::SVD => x_t_x.svd_solve_mut(x_t_y),
+        }
+    }
+
     /// Predict target values from `x`
     /// * `x` - _KxM_ data where _K_ is number of observations and _M_ is number of features.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
@@ -462,6 +576,7 @@ mod tests {
     use super::*;
     use crate::linalg::basic::arrays::{Array, ArrayView1, ArrayView2};
     use crate::linalg::basic::matrix::DenseMatrix;
+    use crate::linear::sample_weight::test_data;
     use crate::metrics::mean_absolute_error;
     use crate::numbers::floatnum::FloatNumber;
 
@@ -972,5 +1087,278 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_matches_sklearn() {
+        let (x, y) = (test_data::x(), test_data::Y.to_vec());
+        // normalize = true: sklearn Ridge(alpha=0.5) on StandardScaler().fit(X, sample_weight=w)
+        // normalize = false: sklearn Ridge(alpha=0.5, fit_intercept=False)
+        let cases = [
+            (
+                true,
+                [1.1158657508, -1.02435418, 1.2229085776],
+                2.0041984083,
+            ),
+            (false, [1.191682771, -0.6253415502, 1.7959810395], 0.0),
+        ];
+        for (normalize, expected, intercept) in cases {
+            for solver in [
+                RidgeRegressionSolverName::Cholesky,
+                RidgeRegressionSolverName::SVD,
+            ] {
+                let parameters = RidgeRegressionParameters::default()
+                    .with_alpha(0.5)
+                    .with_normalize(normalize)
+                    .with_solver(solver);
+                let ridge =
+                    RidgeRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, parameters)
+                        .unwrap();
+                test_data::assert_close(ridge.coefficients().iterator(0).copied(), &expected, 1e-9);
+                assert!((ridge.intercept() - intercept).abs() < 1e-9);
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_equals_fit_on_repeated_rows() {
+        let x = test_data::x();
+        // unit weights, integer weights and a zero weight against fit on the expanded data
+        for counts in [[1; 8], test_data::COUNTS, test_data::COUNTS_ZERO] {
+            let weights = test_data::as_weights(&counts);
+            let (x_rep, y_rep) = test_data::repeat_rows(&counts);
+            for normalize in [true, false] {
+                let parameters = RidgeRegressionParameters::default()
+                    .with_alpha(0.5)
+                    .with_normalize(normalize);
+                let weighted = RidgeRegression::fit_with_weights(
+                    &x,
+                    &test_data::Y.to_vec(),
+                    &weights,
+                    parameters.clone(),
+                )
+                .unwrap();
+                let ridge = RidgeRegression::fit(&x_rep, &y_rep, parameters).unwrap();
+                let expected: Vec<f64> = ridge.coefficients().iterator(0).copied().collect();
+                test_data::assert_close(
+                    weighted.coefficients().iterator(0).copied(),
+                    &expected,
+                    1e-10,
+                );
+                assert!((weighted.intercept() - ridge.intercept()).abs() < 1e-10);
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_f32() {
+        // 1e7 is added to y, which changes only the intercept
+        let (x, y, y_ref) = test_data::f32_with_offset();
+        let parameters = RidgeRegressionParameters::default().with_alpha(0.5);
+        let ridge =
+            RidgeRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, parameters.clone())
+                .unwrap();
+        let reference = RidgeRegression::fit_with_weights(
+            &test_data::x(),
+            &y_ref,
+            &test_data::WEIGHTS,
+            RidgeRegressionParameters::default().with_alpha(0.5),
+        )
+        .unwrap();
+        let expected: Vec<f64> = reference.coefficients().iterator(0).copied().collect();
+        test_data::assert_close(
+            ridge.coefficients().iterator(0).map(|&v| v as f64),
+            &expected,
+            1e-4,
+        );
+        let y_hat = ridge.predict(&x).unwrap();
+        let y_hat_ref = reference.predict(&test_data::x()).unwrap();
+        for i in 0..8 {
+            assert!(
+                (y_hat[i] as f64 - 1e7 - y_hat_ref[i]).abs() <= test_data::F32_PREDICTION_TOL,
+                "row {i}: {} {}",
+                y_hat[i],
+                y_hat_ref[i]
+            );
+        }
+    }
+
+    type Model = RidgeRegression<f64, f64, DenseMatrix<f64>, Vec<f64>>;
+
+    /// `fit_with_weights` with integer weights `counts` gives the same result as `fit` on `x` with
+    /// row i repeated `counts[i]` times: the same coefficients and intercept, or the same error.
+    fn assert_weighted_as_repeated(
+        x: &DenseMatrix<f64>,
+        y: &[f64],
+        counts: &[usize],
+        parameters: RidgeRegressionParameters<f64>,
+    ) -> Result<Model, Failed> {
+        let p = x.shape().1;
+        let rows: Vec<usize> = (0..counts.len()).flat_map(|i| vec![i; counts[i]]).collect();
+        let x_rep = DenseMatrix::from_iterator(
+            rows.iter()
+                .flat_map(|&i| (0..p).map(move |j| *x.get((i, j)))),
+            rows.len(),
+            p,
+            0,
+        );
+        let y_rep: Vec<f64> = rows.iter().map(|&i| y[i]).collect();
+        let weights: Vec<f64> = counts.iter().map(|&c| c as f64).collect();
+        let weighted = Model::fit_with_weights(x, &y.to_vec(), &weights, parameters.clone());
+        let unweighted = Model::fit(&x_rep, &y_rep, parameters.clone());
+        match (&weighted, &unweighted) {
+            (Ok(a), Ok(b)) => {
+                let expected: Vec<f64> = b.coefficients().iterator(0).copied().collect();
+                test_data::assert_close(a.coefficients().iterator(0).copied(), &expected, 1e-10);
+                assert!((a.intercept() - b.intercept()).abs() < 1e-10);
+            }
+            _ => assert_eq!(
+                weighted.as_ref().err(),
+                unweighted.as_ref().err(),
+                "counts {counts:?}, {parameters:?}"
+            ),
+        }
+        weighted
+    }
+
+    fn ridge_parameters(
+        solver: RidgeRegressionSolverName,
+        alpha: f64,
+        normalize: bool,
+    ) -> RidgeRegressionParameters<f64> {
+        RidgeRegressionParameters {
+            solver,
+            alpha,
+            normalize,
+        }
+    }
+
+    const SOLVERS: [RidgeRegressionSolverName; 2] = [
+        RidgeRegressionSolverName::Cholesky,
+        RidgeRegressionSolverName::SVD,
+    ];
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_validates_alpha_and_data_as_fit() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.], &[4., 3.], &[5., 1.]]).unwrap();
+        let y = [1., 2., 3., 4.];
+        for alpha in [-1., f64::NAN, f64::INFINITY] {
+            for counts in [[1; 4], [1, 2, 1, 3]] {
+                let result = assert_weighted_as_repeated(
+                    &x,
+                    &y,
+                    &counts,
+                    ridge_parameters(SOLVERS[0].clone(), alpha, true),
+                );
+                assert_eq!(
+                    result.err(),
+                    Some(Failed::fit("alpha should be finite and >= 0"))
+                );
+            }
+        }
+
+        let empty = DenseMatrix::<f64>::new(0, 2, vec![], false).unwrap();
+        let result = assert_weighted_as_repeated(&empty, &[], &[], Default::default());
+        assert_eq!(
+            result.err(),
+            Some(Failed::fit("X should have at least one row"))
+        );
+
+        // a non-finite value in a row with a positive weight is an error, as in `fit`
+        let x_nan = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.], &[4., f64::NAN], &[5., 1.]])
+            .unwrap();
+        let result = assert_weighted_as_repeated(&x_nan, &y, &[1; 4], Default::default());
+        assert_eq!(
+            result.err(),
+            Some(Failed::fit("X and y should only contain finite values"))
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_fewer_rows_than_columns() {
+        // with alpha > 0, the same result as `fit`
+        let x = DenseMatrix::from_2d_array(&[
+            &[1., 2., 0.5, 4.],
+            &[2., 1., 1.5, 0.],
+            &[4., 3., 2.5, 1.],
+        ])
+        .unwrap();
+        let y = [1., 3., 2.];
+        for solver in SOLVERS {
+            for normalize in [true, false] {
+                for counts in [[1; 3], [1, 2, 1]] {
+                    let parameters = ridge_parameters(solver.clone(), 0.5, normalize);
+                    assert!(assert_weighted_as_repeated(&x, &y, &counts, parameters).is_ok());
+                }
+            }
+        }
+
+        // with alpha = 0, an error. Only the rows with a positive weight count.
+        let x = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.], &[4., 3.], &[5., 1.]]).unwrap();
+        let y = [1., 2., 3., 4.];
+        let underdetermined = Some(Failed::fit(
+            "The system is underdetermined: n_samples = 2, n_features = 2. \
+             Need n_samples >= n_features + 1 when alpha = 0.",
+        ));
+        let x_2x2 = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.]]).unwrap();
+        for normalize in [true, false] {
+            let parameters = ridge_parameters(SOLVERS[0].clone(), 0., normalize);
+            let result = assert_weighted_as_repeated(&x_2x2, &y[..2], &[1, 1], parameters.clone());
+            assert_eq!(result.err(), underdetermined);
+            let result = Model::fit_with_weights(&x, &y.to_vec(), &[0.5, 2., 0., 0.], parameters);
+            assert_eq!(result.err(), underdetermined);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_constant_column() {
+        // as in `fit`, the constant column is only centered and its coefficient is 0
+        let x = DenseMatrix::from_2d_array(&[&[1., 7.], &[2., 7.], &[3., 7.], &[4., 7.]]).unwrap();
+        let y = [2.1, 3.9, 6.2, 7.8];
+        for solver in SOLVERS {
+            for counts in [[1; 4], [1, 3, 2, 1]] {
+                let parameters = ridge_parameters(solver.clone(), 0.1, true);
+                let ridge = assert_weighted_as_repeated(&x, &y, &counts, parameters).unwrap();
+                assert_eq!(*ridge.coefficients().get((1, 0)), 0.);
+            }
+            let parameters = ridge_parameters(solver.clone(), 0.1, true);
+            let ridge =
+                Model::fit_with_weights(&x, &y.to_vec(), &[0.3, 2., 1.7, 1.], parameters).unwrap();
+            assert_eq!(*ridge.coefficients().get((1, 0)), 0.);
+            assert!(ridge.intercept().is_finite());
+        }
+
+        // with alpha = 0, Cholesky fails as in `fit` and SVD gives the minimum norm solution
+        for counts in [[1; 4], [1, 3, 2, 1]] {
+            let parameters = ridge_parameters(RidgeRegressionSolverName::Cholesky, 0., true);
+            assert!(assert_weighted_as_repeated(&x, &y, &counts, parameters).is_err());
+            let parameters = ridge_parameters(RidgeRegressionSolverName::SVD, 0., true);
+            let ridge = assert_weighted_as_repeated(&x, &y, &counts, parameters).unwrap();
+            assert_eq!(*ridge.coefficients().get((1, 0)), 0.);
+        }
     }
 }

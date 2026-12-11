@@ -59,7 +59,7 @@ use std::fmt::Debug;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Predictor, SupervisedEstimator};
+use crate::api::{Predictor, SupervisedEstimator, validate_sample_weights};
 use crate::ensemble::base_forest::{
     BaseForest, BaseForestParameters, predict_mean, predict_mean_oob,
 };
@@ -68,7 +68,7 @@ use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
-use crate::tree::base_tree::{Splitter, validate_sample_weights};
+use crate::tree::base_tree::Splitter;
 use crate::tree::criterion::MSECriterion;
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -381,6 +381,8 @@ mod tests {
             (vec![1.0, f64::NAN, 3.0], not_finite_or_negative),
             (vec![1.0, f64::INFINITY, 3.0], not_finite_or_negative),
             (vec![0.0, 0.0, 0.0], zero_sum),
+            // each weight is finite, but the sum is not
+            (vec![1e308; 3], "Sum of sample weights must be finite"),
         ];
         for (weights, msg) in cases {
             let result =

@@ -89,6 +89,7 @@ use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::linalg::traits::qr::QRDecomposable;
 use crate::linalg::traits::svd::SVDDecomposable;
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 
@@ -332,6 +333,100 @@ impl<
         })
     }
 
+    /// Fits Linear Regression with a weight for each sample (weighted least squares).
+    /// The fit minimizes \\(\sum_i w_i \lVert y_i - x_i W - b \rVert^2\\), as scikit-learn does.
+    /// A row with weight 0 is removed before the fit. Multiplying all weights by the same factor does not change the result.
+    /// The checks on the number of rows count only the rows with a positive weight. Rows with weight 0 are not read,
+    /// so they can contain any value. A value that is not finite in a row with a positive weight returns an error.
+    /// With the QR solver, linearly dependent columns (for example a repeated column) give the error "Matrix is rank
+    /// deficient." only when the decomposition detects them, which it does not always do. This is the same solver as in
+    /// `fit`, but the weighted fit centers the data, so the result for the same data can differ from `fit`. Use the SVD
+    /// solver for such data: it returns the minimum norm solution.
+    /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
+    /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
+    /// * `y` - _NxK_ matrix with _N_ observations and _K_ target values in each observation.
+    /// * `sample_weights` - _N_ weights, one for each row of `x`. The weights must be finite and non-negative, and their sum must be positive and finite.
+    /// * `parameters` - other parameters, use `Default::default()` to set parameters to default values.
+    ///
+    /// ```
+    /// use smartcore::linalg::basic::arrays::Array;
+    /// use smartcore::linalg::basic::matrix::DenseMatrix;
+    /// use smartcore::linear::linear_regression::*;
+    ///
+    /// let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0]]).unwrap();
+    /// let y = DenseMatrix::from_2d_array(&[&[2.0, 1.0], &[4.0, 2.0], &[6.0, 3.0], &[100.0, 0.0]]).unwrap();
+    ///
+    /// // The last row has weight 0, so it has no effect on the fit
+    /// let model = LinearRegression::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit_matrix_with_weights(
+    ///     &x,
+    ///     &y,
+    ///     &[1.0, 1.0, 1.0, 0.0],
+    ///     Default::default(),
+    /// ).unwrap();
+    ///
+    /// assert!((model.coefficients().get((0, 0)) - 2.0).abs() < 1e-8);
+    /// assert!((model.coefficients().get((0, 1)) - 1.0).abs() < 1e-8);
+    /// ```
+    pub fn fit_matrix_with_weights<YM: Array2<TX>>(
+        x: &X,
+        y: &YM,
+        sample_weights: &[f64],
+        parameters: LinearRegressionParameters,
+    ) -> Result<LinearRegression<TX, TY, X, Y>, Failed> {
+        let (x_nrows, num_attributes) = x.shape();
+        let (y_nrows, num_targets) = y.shape();
+
+        if x_nrows != y_nrows {
+            return Err(Failed::fit(
+                "Number of rows of X doesn't match number of rows of Y",
+            ));
+        }
+
+        let rows = WeightedRows::new(sample_weights, x_nrows)?;
+        let n_positive = rows.len();
+        if n_positive < num_attributes + 1 {
+            return Err(Failed::fit(&format!(
+                "The system is underdetermined: n_samples with a positive weight = {n_positive}, \
+                 n_features = {num_attributes}. Need n_samples >= n_features + 1."
+            )));
+        }
+
+        // Center X and Y with the weighted means, so the intercept is not part of the solve
+        // and a large offset in Y does not cost precision
+        let (a, x_mean, _): (X, _, _) = rows.transform(x, true, false)?;
+        let (b, y_mean, _): (X, _, _) = rows.transform(y, true, false)?;
+
+        let w = match parameters.solver {
+            LinearRegressionSolverName::QR => a.qr_solve_mut(b)?,
+            LinearRegressionSolverName::SVD => a.svd_solve_mut(b)?,
+        };
+        // the solvers return the solution in the first num_attributes rows
+        let coefficients = X::from_slice(w.slice(0..num_attributes, 0..num_targets).as_ref());
+
+        // in f64, so the intercept is rounded only once
+        let intercept = checked_from_iterator(
+            y_mean.iter().enumerate().map(|(k, &mean_k)| {
+                x_mean
+                    .iter()
+                    .enumerate()
+                    .try_fold(mean_k, |b, (j, &mean_j)| {
+                        Some(b - mean_j * coefficients.get((j, k)).to_f64()?)
+                    })
+                    .and_then(TX::from_f64)
+            }),
+            1,
+            num_targets,
+        )?;
+
+        Ok(LinearRegression {
+            intercept: Some(intercept),
+            coefficients: Some(coefficients),
+            _phantom_tx: PhantomData,
+            _phantom_ty: PhantomData,
+            _phantom_y: PhantomData,
+        })
+    }
+
     /// Predict target values from `x`
     /// * `x` - _KxM_ data where _K_ is number of observations and _M_ is number of features.
     pub fn predict_matrix(&self, x: &X) -> Result<X, Failed> {
@@ -401,6 +496,38 @@ impl<
         Self::fit_matrix(x, &y_mat, parameters)
     }
 
+    /// Fits Linear Regression with a weight for each sample (weighted least squares).
+    /// See [`LinearRegression::fit_matrix_with_weights`].
+    /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
+    /// * `y` - target values
+    /// * `sample_weights` - _N_ weights, one for each row of `x`. The weights must be finite and non-negative, and their sum must be positive and finite.
+    /// * `parameters` - other parameters, use `Default::default()` to set parameters to default values.
+    ///
+    /// ```
+    /// use smartcore::linalg::basic::arrays::Array;
+    /// use smartcore::linalg::basic::matrix::DenseMatrix;
+    /// use smartcore::linear::linear_regression::*;
+    ///
+    /// let x: DenseMatrix<f64> = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0]]).unwrap();
+    /// let y: Vec<f64> = vec![2.0, 4.0, 6.0, 100.0];
+    ///
+    /// // The last row has weight 0, so it has no effect on the fit
+    /// let lr = LinearRegression::fit_with_weights(&x, &y, &[1.0, 1.0, 1.0, 0.0], Default::default())
+    ///     .unwrap();
+    ///
+    /// assert!((lr.coefficients().get((0, 0)) - 2.0).abs() < 1e-8);
+    /// assert!(lr.intercept().abs() < 1e-8);
+    /// ```
+    pub fn fit_with_weights(
+        x: &X,
+        y: &Y,
+        sample_weights: &[f64],
+        parameters: LinearRegressionParameters,
+    ) -> Result<LinearRegression<TX, TY, X, Y>, Failed> {
+        let y_mat: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), y.shape(), 1)?;
+        Self::fit_matrix_with_weights(x, &y_mat, sample_weights, parameters)
+    }
+
     /// Predict target values from `x`
     /// * `x` - _KxM_ data where _K_ is number of observations and _M_ is number of features.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
@@ -418,6 +545,7 @@ mod tests {
     use super::*;
     use crate::linalg::basic::arrays::Array;
     use crate::linalg::basic::matrix::DenseMatrix;
+    use crate::linear::sample_weight::test_data;
 
     #[test]
     fn search_parameters() {
@@ -759,5 +887,147 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_matches_sklearn() {
+        let x = test_data::x();
+        let y = test_data::Y.to_vec();
+        // sklearn.linear_model.LinearRegression().fit(X, y, sample_weight=w)
+        let expected = [1.5654095057, -1.9555874543, 0.4374812399];
+        for solver in [
+            LinearRegressionSolverName::QR,
+            LinearRegressionSolverName::SVD,
+        ] {
+            let parameters = LinearRegressionParameters::default().with_solver(solver);
+            let lr =
+                LinearRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, parameters.clone())
+                    .unwrap();
+            test_data::assert_close(lr.coefficients().iterator(0).copied(), &expected, 1e-9);
+            assert!((lr.intercept() - 2.8640025398).abs() < 1e-9);
+
+            // a second target 3 - 2 y has coefficients -2 times the first ones
+            let y_mat =
+                DenseMatrix::from_iterator(y.iter().flat_map(|&v| [v, 3.0 - 2.0 * v]), 8, 2, 0);
+            let model =
+                LinearRegression::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit_matrix_with_weights(
+                    &x,
+                    &y_mat,
+                    &test_data::WEIGHTS,
+                    parameters,
+                )
+                .unwrap();
+            let second: Vec<f64> = expected.iter().map(|c| -2.0 * c).collect();
+            test_data::assert_close(
+                (0..3).map(|j| *model.coefficients().get((j, 1))),
+                &second,
+                1e-9,
+            );
+            assert!(
+                (model.intercept_matrix().get((0, 1)) - (3.0 - 2.0 * 2.8640025398)).abs() < 1e-9
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_rank_deficient_svd() {
+        // column 0 is repeated, so X has rank 3 with 4 columns. SVD gives the minimum norm solution,
+        // which splits the coefficient of column 0 into two equal halves. The other coefficients and the
+        // intercept are the same as without the repeated column. scikit-learn 1.9.1 gives the same values.
+        let x = DenseMatrix::from_iterator(
+            test_data::X.iter().flat_map(|r| [r[0], r[0], r[1], r[2]]),
+            8,
+            4,
+            0,
+        );
+        let parameters =
+            LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::SVD);
+        let lr = LinearRegression::fit_with_weights(
+            &x,
+            &test_data::Y.to_vec(),
+            &test_data::WEIGHTS,
+            parameters,
+        )
+        .unwrap();
+        let half = 1.5654095057 / 2.0;
+        test_data::assert_close(
+            lr.coefficients().iterator(0).copied(),
+            &[half, half, -1.9555874543, 0.4374812399],
+            1e-9,
+        );
+        assert!((lr.intercept() - 2.8640025398).abs() < 1e-9);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_equals_fit_on_repeated_rows() {
+        let x = test_data::x();
+        // unit weights, integer weights and a zero weight against fit on the expanded data
+        for counts in [[1; 8], test_data::COUNTS, test_data::COUNTS_ZERO] {
+            let weights = test_data::as_weights(&counts);
+            let (x_rep, y_rep) = test_data::repeat_rows(&counts);
+            let weighted = LinearRegression::fit_with_weights(
+                &x,
+                &test_data::Y.to_vec(),
+                &weights,
+                Default::default(),
+            )
+            .unwrap();
+            let lr = LinearRegression::fit(&x_rep, &y_rep, Default::default()).unwrap();
+            let expected: Vec<f64> = lr.coefficients().iterator(0).copied().collect();
+            test_data::assert_close(
+                weighted.coefficients().iterator(0).copied(),
+                &expected,
+                1e-10,
+            );
+            assert!((weighted.intercept() - lr.intercept()).abs() < 1e-10);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_weights_f32() {
+        // 1e7 is added to y, which changes only the intercept
+        let (x, y, y_ref) = test_data::f32_with_offset();
+        let lr =
+            LinearRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, Default::default())
+                .unwrap();
+        let reference = LinearRegression::fit_with_weights(
+            &test_data::x(),
+            &y_ref,
+            &test_data::WEIGHTS,
+            Default::default(),
+        )
+        .unwrap();
+        let expected: Vec<f64> = reference.coefficients().iterator(0).copied().collect();
+        test_data::assert_close(
+            lr.coefficients().iterator(0).map(|&v| v as f64),
+            &expected,
+            1e-4,
+        );
+        let y_hat = lr.predict(&x).unwrap();
+        let y_hat_ref = reference.predict(&test_data::x()).unwrap();
+        for i in 0..8 {
+            assert!(
+                (y_hat[i] as f64 - 1e7 - y_hat_ref[i]).abs() <= test_data::F32_PREDICTION_TOL,
+                "row {i}: {} {}",
+                y_hat[i],
+                y_hat_ref[i]
+            );
+        }
     }
 }

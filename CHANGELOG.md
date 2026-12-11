@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `linear`: `HuberRegressor`, a linear regressor that is robust to outliers. It uses the same formulation as scikit-learn `HuberRegressor`, with an L2 penalty on the coefficients and a scale that is estimated together with the coefficients. `n_iter` and `converged` show the result of the optimization.
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
+- `linear`: `LinearRegression` and `RidgeRegression` get a `fit_with_weights` method, and `LinearRegression` gets `fit_matrix_with_weights` (#553). Each row of `X` has a non-negative weight, and the fit minimizes the weighted sum of squared errors, as in scikit-learn. Rows with weight 0 are removed. The weighted means and standard deviations are used to center and normalize the data. `RidgeRegression::fit_with_weights` has the same checks as `fit` and also fits a constant column. Rows with weight 0 are removed before the checks, and the row-count check counts only the rows with a positive weight. `fit` does not change.
 
 ### Changed
 - `readers`: **Breaking change:** the `readers` module now needs both the `serde` and `std` features. Builds with `--no-default-features --features serde` do not include `readers` now. Enable `std` too (`--no-default-features --features std,serde`) to keep it. Default builds do not change, because `default` enables `std` (#415).
 - `dataset`: the internal dataset file writes (`serialize_data`) and the ignored `boston` and `digits` refresh tests now need the `std` feature.
+- `tree`, `ensemble`: `fit_with_weights` returns the error "Sum of sample weights must be finite" when each weight is finite but their sum is not (for example, weights of 1e308). Before this change, `DecisionTreeRegressor` and `DecisionTreeClassifier` fitted a tree with invalid results (`NaN` predictions for the regressor), and the forests returned an error from `rand` ("Overflow when summing weights").
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
 
 ### Fixed
