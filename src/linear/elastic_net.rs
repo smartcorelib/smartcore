@@ -70,6 +70,7 @@ use crate::numbers::realnum::RealNumber;
 use crate::linear::lasso_optimizer::InteriorPointOptimizer;
 #[cfg(feature = "lazy-normalization")]
 use crate::linear::lazy_normalization::LazyDesign;
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator, conversion_error};
 
 /// Elastic net parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -372,15 +373,20 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             TX::from_f64(parameters.alpha * (1.0 - parameters.l1_ratio) * n_float).unwrap();
 
         let y_mean = TX::from_f64(y.mean_by()).unwrap();
+        let y_centered: Vec<TX> = y
+            .iterator(0)
+            .map(|&value| TX::from(value).unwrap() - y_mean)
+            .collect();
 
         #[cfg(feature = "lazy-normalization")]
         let (w, b) = if parameters.lazy_normalization {
-            Self::fit_lazy_coefficients(x, y, &parameters, l1_reg, l2_reg, y_mean)?
+            Self::fit_lazy_coefficients(x, &y_centered, &parameters, l1_reg, l2_reg, y_mean)?
         } else {
-            Self::fit_eager_coefficients(x, y, &parameters, l1_reg, l2_reg, y_mean)?
+            Self::fit_eager_coefficients(x, &y_centered, &parameters, l1_reg, l2_reg, y_mean)?
         };
         #[cfg(not(feature = "lazy-normalization"))]
-        let (w, b) = Self::fit_eager_coefficients(x, y, &parameters, l1_reg, l2_reg, y_mean)?;
+        let (w, b) =
+            Self::fit_eager_coefficients(x, &y_centered, &parameters, l1_reg, l2_reg, y_mean)?;
 
         Ok(ElasticNet {
             intercept: Some(b),
@@ -390,130 +396,186 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
         })
     }
 
-    fn fit_eager_coefficients(
+    /// Fits Elastic Net with one non-negative weight for each sample.
+    ///
+    /// The weighted loss is scaled by the sum of the sample weights, as in scikit-learn. The
+    /// weighted means and standard deviations are used for centering and normalization. Zero-weight
+    /// rows are removed before data validation. This method materialises the weighted rows.
+    ///
+    /// # Errors
+    /// Returns an error for invalid parameters, weights, row counts, non-finite data in positive
+    /// weight rows, or when weighted data cannot be represented by `TX`.
+    pub fn fit_with_weights(
         x: &X,
         y: &Y,
+        sample_weights: &[f64],
+        parameters: ElasticNetParameters,
+    ) -> Result<ElasticNet<TX, TY, X, Y>, Failed> {
+        let (n, p) = x.shape();
+        if !parameters.alpha.is_finite() || parameters.alpha < 0.0 {
+            return Err(Failed::fit("alpha should be finite and >= 0"));
+        }
+        if !parameters.l1_ratio.is_finite() || !(0.0..=1.0).contains(&parameters.l1_ratio) {
+            return Err(Failed::fit("l1_ratio should be finite and between 0 and 1"));
+        }
+        if !parameters.tol.is_finite() || parameters.tol <= 0.0 {
+            return Err(Failed::fit("tol should be finite and > 0"));
+        }
+        if parameters.max_iter == 0 {
+            return Err(Failed::fit("max_iter should be > 0"));
+        }
+        if y.shape() != n {
+            return Err(Failed::fit("Number of rows in X should = len(y)"));
+        }
+
+        let rows = WeightedRows::new(sample_weights, n)?;
+        let finite = |i: usize| {
+            (0..p).all(|j| x.get((i, j)).is_finite())
+                && TX::from(*y.get(i)).is_some_and(|value| value.is_finite())
+        };
+        if !rows.indices().iter().all(|&i| finite(i)) {
+            return Err(Failed::fit("X and y should only contain finite values"));
+        }
+
+        let y_column: X = checked_from_iterator(
+            y.iterator(0).enumerate().map(|(i, &value)| {
+                TX::from(value).or_else(|| (sample_weights[i] == 0.0).then_some(TX::zero()))
+            }),
+            n,
+            1,
+        )?;
+        let (x_weighted, x_mean, x_std): (X, _, _) =
+            rows.transform(x, true, parameters.normalize)?;
+        let (y_weighted, y_mean, _): (X, _, _) = rows.transform(&y_column, true, false)?;
+        let y_weighted: Vec<TX> = y_weighted.iterator(0).copied().collect();
+
+        let weight_sum = rows.sum();
+        let l1_reg = TX::from_f64(parameters.alpha * parameters.l1_ratio * weight_sum)
+            .ok_or_else(conversion_error)?;
+        let l2_reg = TX::from_f64(parameters.alpha * (1.0 - parameters.l1_ratio) * weight_sum)
+            .ok_or_else(conversion_error)?;
+        if !l1_reg.is_finite() || !l2_reg.is_finite() {
+            return Err(Failed::fit("The weighted regularization is not finite"));
+        }
+        let (augmented_x, augmented_y, gamma) =
+            Self::augment_x_and_y(&x_weighted, &y_weighted, l2_reg);
+        let mut optimizer = InteriorPointOptimizer::new(&augmented_x, p);
+        let mut coefficients = optimizer.optimize(
+            &augmented_x,
+            &augmented_y,
+            l1_reg * gamma,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).ok_or_else(conversion_error)?,
+            false,
+        )?;
+
+        for j in 0..p {
+            coefficients[j] =
+                gamma * coefficients[j] / TX::from_f64(x_std[j]).ok_or_else(conversion_error)?;
+        }
+
+        let mut intercept = y_mean[0];
+        for (j, &mean) in x_mean.iter().enumerate() {
+            intercept -= coefficients[j].to_f64().ok_or_else(conversion_error)? * mean;
+        }
+        let intercept = TX::from_f64(intercept).ok_or_else(conversion_error)?;
+        if coefficients.iter().any(|value| !value.is_finite()) || !intercept.is_finite() {
+            return Err(Failed::fit("The weighted solution is not finite"));
+        }
+
+        Ok(ElasticNet {
+            coefficients: Some(X::from_column(&coefficients)),
+            intercept: Some(intercept),
+            _phantom_ty: PhantomData,
+            _phantom_y: PhantomData,
+        })
+    }
+
+    fn fit_eager_coefficients(
+        x: &X,
+        y: &Vec<TX>,
         parameters: &ElasticNetParameters,
         l1_reg: TX,
         l2_reg: TX,
         y_mean: TX,
     ) -> Result<(X, TX), Failed> {
         let (_, p) = x.shape();
-        let (w, b) = if parameters.normalize {
-            let (scaled_x, col_mean, col_std) = Self::rescale_x(x)?;
-
-            let (x, y, gamma) = Self::augment_x_and_y(&scaled_x, y, l2_reg);
-
-            let mut optimizer = InteriorPointOptimizer::new(&x, p);
-
-            let mut w = optimizer.optimize(
-                &x,
-                &y,
-                l1_reg * gamma,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                true,
-            )?;
-
-            for i in 0..p {
-                w.set(i, gamma * *w.get(i) / col_std[i]);
-            }
-
-            let mut b = TX::zero();
-
-            for i in 0..p {
-                b += *w.get(i) * col_mean[i];
-            }
-
-            b = y_mean - b;
-
-            (X::from_column(&w), b)
+        let (centered_x, col_mean, col_std) = if parameters.normalize {
+            Self::rescale_x(x)?
         } else {
-            let (x, y, gamma) = Self::augment_x_and_y(x, y, l2_reg);
-
-            let mut optimizer = InteriorPointOptimizer::new(&x, p);
-
-            let mut w = optimizer.optimize(
-                &x,
-                &y,
-                l1_reg * gamma,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                true,
-            )?;
-
-            for i in 0..p {
-                w.set(i, gamma * *w.get(i));
-            }
-
-            (X::from_column(&w), y_mean)
+            Self::center_x(x)
         };
+        let (x, y, gamma) = Self::augment_x_and_y(&centered_x, y, l2_reg);
+
+        let mut optimizer = InteriorPointOptimizer::new(&x, p);
+
+        let mut w = optimizer.optimize(
+            &x,
+            &y,
+            l1_reg * gamma,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).unwrap(),
+            false,
+        )?;
+
+        for i in 0..p {
+            w.set(i, gamma * *w.get(i) / col_std[i]);
+        }
+
+        let b = y_mean
+            - w.iterator(0)
+                .zip(&col_mean)
+                .map(|(&coefficient, &mean)| coefficient * mean)
+                .sum::<TX>();
+        let w = X::from_column(&w);
         Ok((w, b))
     }
 
     #[cfg(feature = "lazy-normalization")]
     fn fit_lazy_coefficients(
         x: &X,
-        y: &Y,
+        y: &Vec<TX>,
         parameters: &ElasticNetParameters,
         l1_reg: TX,
         l2_reg: TX,
         y_mean: TX,
     ) -> Result<(X, TX), Failed> {
         let (n, p) = x.shape();
-        let (w, b) = if parameters.normalize {
-            let x = {
-                let (col_mean, col_std) = Self::normalization_stats(x)?;
-                LazyDesign::new(x, Some(col_mean), Some(col_std)).with_l2(l2_reg)
-            };
-            let (col_mean, col_std, gamma) = (x.centers(), x.scales(), x.gamma());
-            let y = Self::augment_y(y, n + p);
-
-            let mut optimizer = InteriorPointOptimizer::new_lazy(&x);
-
-            let mut w = optimizer.optimize_lazy(
-                &x,
-                &y,
-                l1_reg * gamma,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                true,
-            )?;
-
-            for i in 0..p {
-                w.set(i, gamma * *w.get(i) / col_std[i]);
-            }
-
-            let mut b = TX::zero();
-
-            for i in 0..p {
-                b += *w.get(i) * col_mean[i];
-            }
-
-            b = y_mean - b;
-
-            (X::from_column(&w), b)
+        let (centers, scales) = if parameters.normalize {
+            Self::normalization_stats(x)?
         } else {
-            let x = LazyDesign::new(x, None, None).with_l2(l2_reg);
-            let (y, gamma) = (Self::augment_y(y, n + p), x.gamma());
-
-            let mut optimizer = InteriorPointOptimizer::new_lazy(&x);
-
-            let mut w = optimizer.optimize_lazy(
-                &x,
-                &y,
-                l1_reg * gamma,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                true,
-            )?;
-
-            for i in 0..p {
-                w.set(i, gamma * *w.get(i));
-            }
-
-            (X::from_column(&w), y_mean)
+            let centers: Vec<TX> = x
+                .mean_by(0)
+                .iter()
+                .map(|&value| TX::from_f64(value).unwrap())
+                .collect();
+            (centers, vec![TX::one(); p])
         };
+        let x = LazyDesign::new(x, Some(centers.clone()), Some(scales.clone())).with_l2(l2_reg);
+        let gamma = x.gamma();
+        let y = Self::augment_y(y, n + p);
+
+        let mut optimizer = InteriorPointOptimizer::new_lazy(&x);
+
+        let mut w = optimizer.optimize_lazy(
+            &x,
+            &y,
+            l1_reg * gamma,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).unwrap(),
+            false,
+        )?;
+
+        for i in 0..p {
+            w.set(i, gamma * *w.get(i) / scales[i]);
+        }
+
+        let b = y_mean
+            - w.iterator(0)
+                .zip(&centers)
+                .map(|(&coefficient, &mean)| coefficient * mean)
+                .sum::<TX>();
+        let w = X::from_column(&w);
         Ok((w, b))
     }
 
@@ -575,7 +637,19 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
         Ok((scaled_x, col_mean, col_std))
     }
 
-    fn augment_y(y: &Y, length: usize) -> Vec<TX> {
+    fn center_x(x: &X) -> (X, Vec<TX>, Vec<TX>) {
+        let col_mean: Vec<TX> = x
+            .mean_by(0)
+            .iter()
+            .map(|&value| TX::from_f64(value).unwrap())
+            .collect();
+        let col_std = vec![TX::one(); x.shape().1];
+        let mut centered_x = x.clone();
+        centered_x.scale_mut(&col_mean, &col_std, 0);
+        (centered_x, col_mean, col_std)
+    }
+
+    fn augment_y<U: Number, Target: Array1<U>>(y: &Target, length: usize) -> Vec<TX> {
         let mut result = Vec::<TX>::zeros(length);
         for (dest, &value) in result.iter_mut().zip(y.iterator(0)) {
             *dest = TX::from(value).unwrap();
@@ -583,7 +657,11 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
         result
     }
 
-    fn augment_x_and_y(x: &X, y: &Y, l2_reg: TX) -> (X, Vec<TX>, TX) {
+    fn augment_x_and_y<U: Number, Target: Array1<U>>(
+        x: &X,
+        y: &Target,
+        l2_reg: TX,
+    ) -> (X, Vec<TX>, TX) {
         let (n, p) = x.shape();
 
         let gamma = TX::one() / (TX::one() + l2_reg).sqrt();
@@ -646,10 +724,12 @@ mod tests {
                         let (eager, centers, scales) = if normalize {
                             ElasticNet::<T, T, X, Vec<T>>::rescale_x(&x).unwrap()
                         } else {
-                            (x.clone(), vec![T::zero(); p], vec![T::one(); p])
+                            ElasticNet::<T, T, X, Vec<T>>::center_x(&x)
                         };
+                        let y_mean = T::from_f64(y.mean_by()).unwrap();
+                        let y_centered: Vec<T> = y.iter().map(|&value| value - y_mean).collect();
                         let (eager, augmented_y, gamma) =
-                            ElasticNet::<T, T, X, Vec<T>>::augment_x_and_y(&eager, &y, l2);
+                            ElasticNet::<T, T, X, Vec<T>>::augment_x_and_y(&eager, &y_centered, l2);
                         let mut optimizer = InteriorPointOptimizer::new(&eager, p);
                         let expected = optimizer.optimize(
                             &eager,
@@ -657,7 +737,7 @@ mod tests {
                             l1 * gamma,
                             parameters.max_iter,
                             T::from_f64(parameters.tol).unwrap(),
-                            true,
+                            false,
                         );
                         let model = ElasticNet::fit(&x, &y, parameters);
                         let (mut expected, model) = match (expected, model) {
@@ -976,5 +1056,107 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[test]
+    fn fit_with_weights_matches_repeated_rows() {
+        let x = crate::linear::sample_weight::test_data::x();
+        let y = crate::linear::sample_weight::test_data::Y.to_vec();
+        let counts = crate::linear::sample_weight::test_data::COUNTS;
+        let weights = crate::linear::sample_weight::test_data::as_weights(&counts);
+        let (repeated_x, repeated_y) =
+            crate::linear::sample_weight::test_data::repeat_rows(&counts);
+
+        for normalize in [false, true] {
+            let parameters = ElasticNetParameters::default()
+                .with_alpha(0.03)
+                .with_l1_ratio(0.5)
+                .with_normalize(normalize);
+            let weighted: ElasticNet<f64, f64, DenseMatrix<f64>, Vec<f64>> =
+                ElasticNet::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+            let repeated = ElasticNet::fit(&repeated_x, &repeated_y, parameters).unwrap();
+            crate::linear::sample_weight::test_data::assert_close(
+                weighted.coefficients().iterator(0).copied(),
+                &repeated
+                    .coefficients()
+                    .iterator(0)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                1e-8,
+            );
+            assert!((weighted.intercept() - repeated.intercept()).abs() < 1e-8);
+        }
+    }
+
+    #[test]
+    fn unit_weights_match_fit() {
+        let x = crate::linear::sample_weight::test_data::x();
+        let y = crate::linear::sample_weight::test_data::Y.to_vec();
+        let weights = [1.0; 8];
+        for normalize in [false, true] {
+            let parameters = ElasticNetParameters::default()
+                .with_alpha(0.03)
+                .with_l1_ratio(0.5)
+                .with_normalize(normalize);
+            let weighted: ElasticNet<f64, f64, DenseMatrix<f64>, Vec<f64>> =
+                ElasticNet::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+            let unweighted = ElasticNet::fit(&x, &y, parameters).unwrap();
+            crate::linear::sample_weight::test_data::assert_close(
+                weighted.coefficients().iterator(0).copied(),
+                &unweighted
+                    .coefficients()
+                    .iterator(0)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                1e-10,
+            );
+            assert!((weighted.intercept() - unweighted.intercept()).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn fit_with_weights_ignores_zero_weight_non_finite_row() {
+        let mut values = crate::linear::sample_weight::test_data::X;
+        values[4][1] = f64::NAN;
+        let x = DenseMatrix::from_iterator(values.iter().flatten().copied(), 8, 3, 0);
+        let mut y = crate::linear::sample_weight::test_data::Y.to_vec();
+        y[4] = f64::NAN;
+        let mut weights = crate::linear::sample_weight::test_data::WEIGHTS;
+        weights[4] = 0.0;
+
+        let kept: Vec<usize> = (0..8).filter(|&i| i != 4).collect();
+        let x_kept = DenseMatrix::from_iterator(
+            kept.iter()
+                .flat_map(|&i| crate::linear::sample_weight::test_data::X[i]),
+            kept.len(),
+            3,
+            0,
+        );
+        let y_kept: Vec<f64> = kept
+            .iter()
+            .map(|&i| crate::linear::sample_weight::test_data::Y[i])
+            .collect();
+        let weights_kept: Vec<f64> = kept.iter().map(|&i| weights[i]).collect();
+
+        for normalize in [false, true] {
+            let parameters = ElasticNetParameters::default()
+                .with_alpha(0.03)
+                .with_l1_ratio(0.5)
+                .with_normalize(normalize);
+            let weighted: ElasticNet<f64, f64, DenseMatrix<f64>, Vec<f64>> =
+                ElasticNet::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+            let kept_model: ElasticNet<f64, f64, DenseMatrix<f64>, Vec<f64>> =
+                ElasticNet::fit_with_weights(&x_kept, &y_kept, &weights_kept, parameters).unwrap();
+            crate::linear::sample_weight::test_data::assert_close(
+                weighted.coefficients().iterator(0).copied(),
+                &kept_model
+                    .coefficients()
+                    .iterator(0)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                1e-10,
+            );
+            assert!((weighted.intercept() - kept_model.intercept()).abs() < 1e-10);
+        }
     }
 }
