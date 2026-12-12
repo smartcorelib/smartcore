@@ -471,6 +471,10 @@ impl<T: Number + RealNumber + RelativeEq> RelativeEq for DenseMatrix<T>
 where
     T::Epsilon: Copy,
 {
+    fn default_relative_epsilon() -> T::Epsilon {
+        T::default_relative_epsilon()
+    }
+
     fn default_max_relative() -> T::Epsilon {
         T::default_max_relative()
     }
@@ -1027,5 +1031,13 @@ mod tests {
         assert!(!relative_eq!(a, b));
         assert!(!relative_eq!(a, d));
         assert!(relative_eq!(a, c));
+    }
+
+    #[test]
+    fn test_default_relative_epsilon() {
+        assert_eq!(
+            <DenseMatrix<f64> as RelativeEq>::default_relative_epsilon(),
+            f64::default_relative_epsilon()
+        );
     }
 }
