@@ -71,6 +71,11 @@ impl<'a> WeightedRows<'a> {
         self.rows.len()
     }
 
+    /// Sum of the sample weights.
+    pub(crate) fn sum(&self) -> f64 {
+        self.sum
+    }
+
     /// The indices of the rows with a positive weight.
     pub(crate) fn indices(&self) -> &[usize] {
         &self.rows
