@@ -95,9 +95,11 @@ pub struct RidgeRegressionParameters<T: Number + RealNumber> {
     /// If true the regressors X will be normalized before regression
     /// by subtracting the mean and dividing by the standard deviation.
     /// A column with zero variance is only centered, and its coefficient is 0.
-    /// If false, the model has no intercept: the intercept is 0.
-    /// `fit_intercept` is planned, see #552.
+    /// Normalization is independent of whether the model fits an intercept.
     pub normalize: bool,
+    /// If true, fit an unpenalized intercept. Defaults to true.
+    #[cfg_attr(feature = "serde", serde(default = "default_fit_intercept"))]
+    pub fit_intercept: bool,
 }
 
 /// Ridge Regression grid search parameters
@@ -114,8 +116,11 @@ pub struct RidgeRegressionSearchParameters<T: Number + RealNumber> {
     #[cfg_attr(feature = "serde", serde(default))]
     /// If true the regressors X will be normalized before regression
     /// by subtracting the mean and dividing by the standard deviation.
-    /// If false, the model has no intercept.
+    /// Normalization is independent of whether the model fits an intercept.
     pub normalize: Vec<bool>,
+    #[cfg_attr(feature = "serde", serde(default = "default_fit_intercept_search"))]
+    /// If true, fit an unpenalized intercept.
+    pub fit_intercept: Vec<bool>,
 }
 
 /// Ridge Regression grid search iterator
@@ -124,6 +129,7 @@ pub struct RidgeRegressionSearchParametersIterator<T: Number + RealNumber> {
     current_solver: usize,
     current_alpha: usize,
     current_normalize: usize,
+    current_fit_intercept: usize,
 }
 
 impl<T: Number + RealNumber> IntoIterator for RidgeRegressionSearchParameters<T> {
@@ -136,6 +142,7 @@ impl<T: Number + RealNumber> IntoIterator for RidgeRegressionSearchParameters<T>
             current_solver: 0,
             current_alpha: 0,
             current_normalize: 0,
+            current_fit_intercept: 0,
         }
     }
 }
@@ -154,6 +161,8 @@ impl<T: Number + RealNumber> Iterator for RidgeRegressionSearchParametersIterato
             solver: self.ridge_regression_search_parameters.solver[self.current_solver].clone(),
             alpha: self.ridge_regression_search_parameters.alpha[self.current_alpha],
             normalize: self.ridge_regression_search_parameters.normalize[self.current_normalize],
+            fit_intercept: self.ridge_regression_search_parameters.fit_intercept
+                [self.current_fit_intercept],
         };
 
         if self.current_alpha + 1 < self.ridge_regression_search_parameters.alpha.len() {
@@ -167,10 +176,18 @@ impl<T: Number + RealNumber> Iterator for RidgeRegressionSearchParametersIterato
             self.current_alpha = 0;
             self.current_solver = 0;
             self.current_normalize += 1;
+        } else if self.current_fit_intercept + 1
+            < self.ridge_regression_search_parameters.fit_intercept.len()
+        {
+            self.current_alpha = 0;
+            self.current_solver = 0;
+            self.current_normalize = 0;
+            self.current_fit_intercept += 1;
         } else {
             self.current_alpha += 1;
             self.current_solver += 1;
             self.current_normalize += 1;
+            self.current_fit_intercept += 1;
         }
 
         Some(next)
@@ -185,8 +202,19 @@ impl<T: Number + RealNumber> Default for RidgeRegressionSearchParameters<T> {
             solver: vec![default_params.solver],
             alpha: vec![default_params.alpha],
             normalize: vec![default_params.normalize],
+            fit_intercept: vec![default_params.fit_intercept],
         }
     }
+}
+
+#[cfg(feature = "serde")]
+fn default_fit_intercept() -> bool {
+    true
+}
+
+#[cfg(feature = "serde")]
+fn default_fit_intercept_search() -> Vec<bool> {
+    vec![true]
 }
 
 /// Ridge regression
@@ -216,10 +244,15 @@ impl<T: Number + RealNumber> RidgeRegressionParameters<T> {
         self
     }
     /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
-    /// If False, the model has no intercept: the intercept is 0.
-    /// `fit_intercept` is planned, see #552.
+    /// Normalization is independent of whether the model fits an intercept.
     pub fn with_normalize(mut self, normalize: bool) -> Self {
         self.normalize = normalize;
+        self
+    }
+
+    /// If true, fit an unpenalized intercept. Defaults to true.
+    pub fn with_fit_intercept(mut self, fit_intercept: bool) -> Self {
+        self.fit_intercept = fit_intercept;
         self
     }
 }
@@ -230,6 +263,7 @@ impl<T: Number + RealNumber> Default for RidgeRegressionParameters<T> {
             solver: RidgeRegressionSolverName::default(),
             alpha: T::from_f64(1.0).unwrap(),
             normalize: true,
+            fit_intercept: true,
         }
     }
 }
@@ -322,12 +356,21 @@ impl<
         }
 
         // X^t X + alpha*Id is positive definite for any shape when alpha > 0
-        // For alpha = 0 the bound n > p is exact with normalize = true (centering removes one degree
-        // of freedom); it is deliberately strict for normalize = false, to keep the previous behaviour.
-        if n <= p && parameters.alpha == TX::zero() {
+        // Centering removes one degree of freedom when fitting an intercept.
+        let underdetermined = if parameters.fit_intercept {
+            n <= p
+        } else {
+            n < p
+        };
+        if underdetermined && parameters.alpha == TX::zero() {
+            let required_features = if parameters.fit_intercept {
+                "n_features + 1"
+            } else {
+                "n_features"
+            };
             return Err(Failed::fit(&format!(
                 "The system is underdetermined: n_samples = {n}, n_features = {p}. \
-                 Need n_samples >= n_features + 1 when alpha = 0."
+                 Need n_samples >= {required_features} when alpha = 0."
             )));
         }
 
@@ -335,28 +378,36 @@ impl<
             return Err(Failed::fit("Number of rows in X should = len(y)"));
         }
 
+        let y_mean = if parameters.fit_intercept {
+            TX::from_f64(y.mean_by()).unwrap()
+        } else {
+            TX::zero()
+        };
         let y_column = X::from_iterator(
-            y.iterator(0).map(|&v| TX::from(v).unwrap()),
+            y.iterator(0).map(|&v| TX::from(v).unwrap() - y_mean),
             y.shape(),
             1,
             0,
         );
 
-        let (w, b) = if parameters.normalize {
-            let (scaled_x, col_mean, col_std) = Self::rescale_x(x);
+        let (w, b) = if parameters.normalize || parameters.fit_intercept {
+            let (scaled_x, col_mean, col_std) =
+                Self::rescale_x(x, parameters.fit_intercept, parameters.normalize);
             let mut w = Self::solve_penalized(&scaled_x, y_column, &parameters)?;
 
             for (i, col_std_i) in col_std.iter().enumerate().take(p) {
                 w.set((i, 0), *w.get((i, 0)) / *col_std_i);
             }
 
-            let mut b = TX::zero();
-
-            for (i, col_mean_i) in col_mean.iter().enumerate().take(p) {
-                b += *w.get((i, 0)) * *col_mean_i;
-            }
-
-            let b = TX::from_f64(y.mean_by()).unwrap() - b;
+            let b = if parameters.fit_intercept {
+                let mut xw_mean = TX::zero();
+                for (i, col_mean_i) in col_mean.iter().enumerate().take(p) {
+                    xw_mean += *w.get((i, 0)) * *col_mean_i;
+                }
+                y_mean - xw_mean
+            } else {
+                TX::zero()
+            };
 
             (w, b)
         } else {
@@ -379,25 +430,33 @@ impl<
         })
     }
 
-    fn rescale_x(x: &X) -> (X, Vec<TX>, Vec<TX>) {
-        let mut col_mean: Vec<TX> = x
-            .mean_by(0)
-            .iter()
-            .map(|&v| TX::from_f64(v).unwrap())
-            .collect();
-        let mut col_std: Vec<TX> = x
-            .std_dev(0)
-            .iter()
-            .map(|&v| TX::from_f64(v).unwrap())
-            .collect();
+    fn rescale_x(x: &X, center: bool, scale: bool) -> (X, Vec<TX>, Vec<TX>) {
+        let mut col_mean: Vec<TX> = if center {
+            x.mean_by(0)
+                .iter()
+                .map(|&v| TX::from_f64(v).unwrap())
+                .collect()
+        } else {
+            vec![TX::zero(); x.shape().1]
+        };
+        let mut col_std: Vec<TX> = if scale {
+            x.std_dev(0)
+                .iter()
+                .map(|&v| TX::from_f64(v).unwrap())
+                .collect()
+        } else {
+            vec![TX::one(); x.shape().1]
+        };
 
         // A column with zero variance is only centered, as in `StandardScaler`. Its mean is taken
         // from the data so that it is centered to exactly 0 (the computed mean can be off by an ulp).
         for (j, (mean, std)) in col_mean.iter_mut().zip(col_std.iter_mut()).enumerate() {
-            if *std > TX::zero() {
+            if !scale || *std > TX::zero() {
                 continue;
             }
-            *mean = *x.get((0, j));
+            if center {
+                *mean = *x.get((0, j));
+            }
             *std = TX::one();
         }
 
@@ -413,7 +472,7 @@ impl<
     ///
     /// With `normalize = true`, `x` is centered and scaled with the weighted mean and the weighted standard deviation
     /// of each column, `y` is centered with its weighted mean, and the intercept is computed from these means.
-    /// With `normalize = false`, the intercept is 0, as in `fit`.
+    /// `normalize` controls feature scaling; `fit_intercept` controls centering and the intercept.
     /// With `normalize = true`, a column that is constant on the rows with a positive weight is only centered, and its
     /// coefficient is 0, as in `fit`.
     ///
@@ -482,27 +541,45 @@ impl<
         }
 
         let n_samples = rows.len();
-        if n_samples <= p && parameters.alpha == TX::zero() {
+        let underdetermined = if parameters.fit_intercept {
+            n_samples <= p
+        } else {
+            n_samples < p
+        };
+        if underdetermined && parameters.alpha == TX::zero() {
+            let required_features = if parameters.fit_intercept {
+                "n_features + 1"
+            } else {
+                "n_features"
+            };
             return Err(Failed::fit(&format!(
                 "The system is underdetermined: n_samples = {n_samples}, n_features = {p}. \
-                 Need n_samples >= n_features + 1 when alpha = 0."
+                 Need n_samples >= {required_features} when alpha = 0."
             )));
         }
 
         let y_column: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), n, 1)?;
         // Without normalize, nothing is centered and the means are 0 and the std is 1
         let normalize = parameters.normalize;
-        let (x_w, col_mean, col_std): (X, _, _) = rows.transform(x, normalize, normalize)?;
-        let (y_w, y_mean, _): (X, _, _) = rows.transform(&y_column, normalize, false)?;
+        let (x_w, col_mean, col_std): (X, _, _) =
+            rows.transform(x, parameters.fit_intercept, normalize)?;
+        let (y_w, y_mean, _): (X, _, _) =
+            rows.transform(&y_column, parameters.fit_intercept, false)?;
 
         let mut w = Self::solve_penalized(&x_w, y_w, &parameters)?;
 
         // in f64, so the intercept is rounded only once
-        let mut b = y_mean[0];
+        let mut b = if parameters.fit_intercept {
+            y_mean[0]
+        } else {
+            0.0
+        };
         for j in 0..p {
             let std_j = TX::from_f64(col_std[j]).ok_or_else(conversion_error)?;
             w.set((j, 0), *w.get((j, 0)) / std_j);
-            b -= w.get((j, 0)).to_f64().ok_or_else(conversion_error)? * col_mean[j];
+            if parameters.fit_intercept {
+                b -= w.get((j, 0)).to_f64().ok_or_else(conversion_error)? * col_mean[j];
+            }
         }
         let b = TX::from_f64(b).ok_or_else(conversion_error)?;
 
@@ -593,6 +670,14 @@ mod tests {
             RidgeRegressionSolverName::Cholesky
         );
         assert!(iter.next().is_none());
+
+        let parameters = RidgeRegressionSearchParameters {
+            alpha: vec![1.0],
+            fit_intercept: vec![false, true],
+            ..Default::default()
+        };
+        let selected: Vec<bool> = parameters.into_iter().map(|p| p.fit_intercept).collect();
+        assert_eq!(selected, vec![false, true]);
     }
 
     #[cfg_attr(
@@ -601,7 +686,7 @@ mod tests {
     )]
     #[test]
     fn ridge_fit_predict() {
-        let x = DenseMatrix::from_2d_array(&[
+        let x: DenseMatrix<f64> = DenseMatrix::from_2d_array(&[
             &[234.289, 235.6, 159.0, 107.608, 1947., 60.323],
             &[259.426, 232.5, 145.6, 108.632, 1948., 61.122],
             &[258.054, 368.2, 161.6, 109.773, 1949., 60.171],
@@ -633,6 +718,7 @@ mod tests {
                 solver: RidgeRegressionSolverName::Cholesky,
                 alpha: 0.1,
                 normalize: true,
+                fit_intercept: true,
             },
         )
         .and_then(|lr| lr.predict(&x))
@@ -647,6 +733,7 @@ mod tests {
                 solver: RidgeRegressionSolverName::SVD,
                 alpha: 0.1,
                 normalize: false,
+                fit_intercept: true,
             },
         )
         .and_then(|lr| lr.predict(&x))
@@ -688,6 +775,7 @@ mod tests {
                     solver: solver.clone(),
                     alpha,
                     normalize: true,
+                    fit_intercept: true,
                 },
             )
             .unwrap();
@@ -719,9 +807,22 @@ mod tests {
                 solver: RidgeRegressionSolverName::Cholesky,
                 alpha: 0.,
                 normalize,
+                fit_intercept: true,
             };
             assert!(RidgeRegression::fit(&x, &y, params).is_err());
         }
+
+        let square_x = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 1.]]).unwrap();
+        let square_y = vec![1., 2.];
+        let square = RidgeRegression::fit(
+            &square_x,
+            &square_y,
+            RidgeRegressionParameters::default()
+                .with_alpha(0.0)
+                .with_normalize(false)
+                .with_fit_intercept(false),
+        );
+        assert!(square.is_ok());
     }
 
     #[cfg_attr(
@@ -737,6 +838,7 @@ mod tests {
                 solver: RidgeRegressionSolverName::Cholesky,
                 alpha,
                 normalize: true,
+                fit_intercept: true,
             };
             assert!(RidgeRegression::fit(&x, &y, params).is_err());
         }
@@ -754,6 +856,7 @@ mod tests {
             solver: RidgeRegressionSolverName::Cholesky,
             alpha: 1.,
             normalize: true,
+            fit_intercept: true,
         };
         assert!(RidgeRegression::fit(&x, &y, params).is_err());
     }
@@ -777,6 +880,7 @@ mod tests {
                     solver,
                     alpha: 0.1,
                     normalize: true,
+                    fit_intercept: true,
                 },
             )
             .unwrap();
@@ -828,6 +932,7 @@ mod tests {
                     solver,
                     alpha: T::from_f64(0.1).unwrap(),
                     normalize: true,
+                    fit_intercept: true,
                 };
                 let lr = RidgeRegression::fit(&x, &y, params).unwrap();
                 assert_eq!(*lr.coefficients().get((1, 0)), T::zero(), "constant {c:?}");
@@ -869,6 +974,7 @@ mod tests {
             solver,
             alpha: 0.,
             normalize: true,
+            fit_intercept: true,
         };
 
         // The centered constant column is all zeros, so X^t X is singular:
@@ -902,6 +1008,7 @@ mod tests {
                     solver,
                     alpha,
                     normalize: true,
+                    fit_intercept: true,
                 },
             )
         };
@@ -943,6 +1050,7 @@ mod tests {
                     solver,
                     alpha: 0.1,
                     normalize: true,
+                    fit_intercept: true,
                 },
             )
             .unwrap();
@@ -980,6 +1088,7 @@ mod tests {
                     solver: solver.clone(),
                     alpha,
                     normalize: false,
+                    fit_intercept: false,
                 },
             )
             .unwrap();
@@ -994,6 +1103,43 @@ mod tests {
                 assert!((lhs - rhs).abs() < 1e-8, "{solver:?} column {j}");
             }
         }
+    }
+
+    #[test]
+    fn ridge_fit_intercept_without_normalization() {
+        let x: DenseMatrix<f64> =
+            DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 0.5], &[3., 3.5], &[4., 1.], &[5., 4.5]])
+                .unwrap();
+        let y = vec![2., 5., 4., 8., 7.];
+        let shifted_y: Vec<f64> = y.iter().map(|value| value + 5.0).collect();
+        for normalize in [false, true] {
+            let parameters = RidgeRegressionParameters::default()
+                .with_alpha(0.5)
+                .with_normalize(normalize)
+                .with_fit_intercept(true);
+
+            let model = RidgeRegression::fit(&x, &y, parameters.clone()).unwrap();
+            let shifted_model = RidgeRegression::fit(&x, &shifted_y, parameters).unwrap();
+            for (&coefficient, &shifted_coefficient) in model
+                .coefficients()
+                .iterator(0)
+                .zip(shifted_model.coefficients().iterator(0))
+            {
+                assert!((coefficient - shifted_coefficient).abs() < 1e-10);
+            }
+            assert!((*shifted_model.intercept() - *model.intercept() - 5.0).abs() < 1e-10);
+        }
+
+        let no_intercept = RidgeRegression::fit(
+            &x,
+            &y,
+            RidgeRegressionParameters::default()
+                .with_alpha(0.5)
+                .with_normalize(false)
+                .with_fit_intercept(false),
+        )
+        .unwrap();
+        assert_eq!(*no_intercept.intercept(), 0.0);
     }
 
     #[cfg_attr(
@@ -1021,6 +1167,7 @@ mod tests {
                         solver: solver.clone(),
                         alpha: 1e-3,
                         normalize,
+                        fit_intercept: true,
                     },
                 )
                 .unwrap();
@@ -1114,6 +1261,7 @@ mod tests {
                 let parameters = RidgeRegressionParameters::default()
                     .with_alpha(0.5)
                     .with_normalize(normalize)
+                    .with_fit_intercept(normalize)
                     .with_solver(solver);
                 let ridge =
                     RidgeRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, parameters)
@@ -1122,6 +1270,33 @@ mod tests {
                 assert!((ridge.intercept() - intercept).abs() < 1e-9);
             }
         }
+    }
+
+    #[test]
+    fn fit_with_weights_intercept_without_normalization() {
+        let x = test_data::x();
+        let y = test_data::Y.to_vec();
+        let shifted_y: Vec<f64> = y.iter().map(|value| value + 5.0).collect();
+        let parameters = RidgeRegressionParameters::default()
+            .with_alpha(0.5)
+            .with_normalize(false);
+        let model =
+            RidgeRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, parameters.clone())
+                .unwrap();
+        let shifted_model =
+            RidgeRegression::fit_with_weights(&x, &shifted_y, &test_data::WEIGHTS, parameters)
+                .unwrap();
+
+        test_data::assert_close(
+            model.coefficients().iterator(0).copied(),
+            &shifted_model
+                .coefficients()
+                .iterator(0)
+                .copied()
+                .collect::<Vec<_>>(),
+            1e-10,
+        );
+        assert!((*shifted_model.intercept() - *model.intercept() - 5.0).abs() < 1e-10);
     }
 
     #[cfg_attr(
@@ -1242,6 +1417,7 @@ mod tests {
             solver,
             alpha,
             normalize,
+            fit_intercept: true,
         }
     }
 
