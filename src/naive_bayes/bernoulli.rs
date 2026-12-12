@@ -616,7 +616,7 @@ mod tests {
         );
 
         // test Display
-        println!("{}", &bnb);
+        println!("{}", bnb);
 
         let distribution = bnb.inner.clone().unwrap().distribution;
 

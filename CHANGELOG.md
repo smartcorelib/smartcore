@@ -9,9 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `linear`: `HuberRegressor`, a linear regressor that is robust to outliers. It uses the same formulation as scikit-learn `HuberRegressor`, with an L2 penalty on the coefficients and a scale that is estimated together with the coefficients. `n_iter` and `converged` show the result of the optimization.
 - `optimization`: `LBFGS::optimize_bounded` minimizes a function with box bounds on the variables (projected L-BFGS). `LBFGS::optimize` does not change.
+- `linear`: `LinearRegression` and `RidgeRegression` get a `fit_with_weights` method, and `LinearRegression` gets `fit_matrix_with_weights` (#553). Each row of `X` has a non-negative weight, and the fit minimizes the weighted sum of squared errors, as in scikit-learn. Rows with weight 0 are removed. The weighted means and standard deviations are used to center and normalize the data. `RidgeRegression::fit_with_weights` has the same checks as `fit` and also fits a constant column. Rows with weight 0 are removed before the checks, and the row-count check counts only the rows with a positive weight. `fit` does not change.
+- `linear`: `Lasso` and `ElasticNet` get `fit_with_weights` methods. They minimize the weighted loss with the penalty scaled by the sum of the sample weights. Rows with weight 0 are removed before validation (#553).
 
 ### Changed
+- **Breaking change:** `RidgeRegressionParameters` and `RidgeRegressionSearchParameters` get a `fit_intercept` field, which defaults to `true`. With `normalize = false`, Ridge now fits an unpenalized intercept by default. Set `.with_fit_intercept(false)` to keep fitting through the origin. Normalization and intercept fitting are independent (#552).
+- `linear`: `Lasso` and `ElasticNet` center `X` and `y` when fitting an intercept, whether or not feature normalization is enabled. This makes the intercept unpenalized and keeps its fit independent of normalization. Lasso scales features by their standard deviation without centering when `fit_intercept` is false. A fitted Lasso with `fit_intercept` set to false stores a zero intercept, so prediction remains available.
+- `readers`: **Breaking change:** the `readers` module now needs both the `serde` and `std` features. Builds with `--no-default-features --features serde` do not include `readers` now. Enable `std` too (`--no-default-features --features std,serde`) to keep it. Default builds do not change, because `default` enables `std` (#415).
+- `dataset`: the internal dataset file writes (`serialize_data`) and the ignored `boston` and `digits` refresh tests now need the `std` feature.
+- `tree`, `ensemble`: `fit_with_weights` returns the error "Sum of sample weights must be finite" when each weight is finite but their sum is not (for example, weights of 1e308). Before this change, `DecisionTreeRegressor` and `DecisionTreeClassifier` fitted a tree with invalid results (`NaN` predictions for the regressor), and the forests returned an error from `rand` ("Overflow when summing weights").
 - `optimization`: **Breaking change:** `OptimizerResult` has a new public field `converged: bool`. `LBFGS` and `GradientDescent` set it. Code that creates `OptimizerResult` with a struct literal must add this field.
+
+### Fixed
+- `metrics`: `R2` returns `1` for a perfect prediction and `0` otherwise when `y_true` is constant. Before this change, it returned `NaN`, `-inf` or a very large negative number. With fewer than two samples, it returns `NaN` (#563).
 
 ## [0.8.0] - 2026-12-05
 
@@ -30,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linalg`: `variance` and `std_dev` use a numerically stable formula. Before this change, columns far from zero (for example Unix timestamps) had a variance that was wrong, `0` or negative. This affected `StandardScaler`, `GaussianNB`, `RidgeRegression`, `Lasso` and `ElasticNet`.
 - `metrics`: binary `F1` returns `0` when precision and recall are both `0`. Before this change, it returned `NaN`.
 - `preprocessing`: `StandardScaler` divides a column with zero variance by `1`, as scikit-learn does. Before this change, the result was `NaN` for a constant `f32` column, and very large for new values in a constant `f64` column.
+- `linear`: `RidgeRegression::fit` accepts data with fewer rows than columns when `alpha > 0`, and fits a constant column with `normalize = true` (its coefficient is `0`). It returns an error when `alpha` is negative or not finite, when `X` has no rows, and when the solution is not finite. Before this change, the `n <= p` check applied for every `alpha`, and a constant column returned an error (#552).
 
 ### Changed
 - `tree`, `ensemble`: `DecisionTreeClassifier` and `RandomForestClassifier` now use `BaseTree` and `BaseForest`, the same code as the regressors. The new `GiniCriterion`, `EntropyCriterion` and `ClassificationErrorCriterion` implement the `Criterion` trait. The entropy improvement uses a numerically stable formula that is never negative. Exactly tied splits can be broken in a different way, so fitted trees can differ slightly from earlier versions.
