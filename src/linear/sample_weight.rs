@@ -112,7 +112,7 @@ impl<'a> WeightedRows<'a> {
                     .map(|&i| Ok(share(i) * value(i, j).ok_or_else(conversion_error)?))
                     .sum::<Result<f64, Failed>>()?;
             }
-            if scale {
+            if center || scale {
                 // The deviations are taken from the first value of the column, so they are exactly 0
                 // for a constant column. The computed mean can differ from that value by a rounding error.
                 let first = value(self.rows[0], j).ok_or_else(conversion_error)?;
@@ -135,6 +135,8 @@ impl<'a> WeightedRows<'a> {
                     if center {
                         mean[j] = first;
                     }
+                    std[j] = 1.0;
+                } else if !scale {
                     std[j] = 1.0;
                 }
             }

@@ -11,7 +11,7 @@
 //!
 //! where \\(\alpha \geq 0\\) is a tuning parameter that controls strength of regularization. When \\(\alpha = 0\\) the penalty term has no effect, and ridge regression will produce the least squares estimates.
 //! However, as \\(\alpha \rightarrow \infty\\), the impact of the shrinkage penalty grows, and the ridge regression coefficient estimates will approach zero.
-//! When \\(\alpha > 0\\), `fit` also works for data with fewer rows than columns. When \\(\alpha = 0\\), the number of rows must be larger than the number of columns.
+//! When \\(\alpha > 0\\), `fit` also works for data with fewer rows than columns. When \\(\alpha = 0\\), `fit_intercept = true` requires more rows than columns, while `fit_intercept = false` requires at least as many rows as columns.
 //!
 //! `smartcore` uses [SVD](../../linalg/svd/index.html) and [Cholesky](../../linalg/cholesky/index.html) matrix decomposition to find estimates of \\(\hat{\beta}\\).
 //! The Cholesky decomposition is more computationally efficient and more numerically stable than calculating the normal equation directly,
@@ -92,10 +92,10 @@ pub struct RidgeRegressionParameters<T: Number + RealNumber> {
     pub solver: RidgeRegressionSolverName,
     /// Controls the strength of the penalty to the loss function.
     pub alpha: T,
-    /// If true the regressors X will be normalized before regression
-    /// by subtracting the mean and dividing by the standard deviation.
-    /// A column with zero variance is only centered, and its coefficient is 0.
-    /// Normalization is independent of whether the model fits an intercept.
+    /// If true, divide each regressor by its standard deviation.
+    /// Regressors are centered only when `fit_intercept` is true.
+    /// A column with zero variance is not scaled; when centered, its first value
+    /// is used as its mean so that the column becomes exactly zero.
     pub normalize: bool,
     /// If true, fit an unpenalized intercept. Defaults to true.
     #[cfg_attr(feature = "serde", serde(default = "default_fit_intercept"))]
@@ -114,9 +114,8 @@ pub struct RidgeRegressionSearchParameters<T: Number + RealNumber> {
     /// Regularization parameter.
     pub alpha: Vec<T>,
     #[cfg_attr(feature = "serde", serde(default))]
-    /// If true the regressors X will be normalized before regression
-    /// by subtracting the mean and dividing by the standard deviation.
-    /// Normalization is independent of whether the model fits an intercept.
+    /// If true, divide each regressor by its standard deviation.
+    /// Regressors are centered only when `fit_intercept` is true.
     pub normalize: Vec<bool>,
     #[cfg_attr(feature = "serde", serde(default = "default_fit_intercept_search"))]
     /// If true, fit an unpenalized intercept.
@@ -243,8 +242,8 @@ impl<T: Number + RealNumber> RidgeRegressionParameters<T> {
         self.solver = solver;
         self
     }
-    /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
-    /// Normalization is independent of whether the model fits an intercept.
+    /// If true, divide each regressor by its standard deviation.
+    /// Regressors are centered only when `fit_intercept` is true.
     pub fn with_normalize(mut self, normalize: bool) -> Self {
         self.normalize = normalize;
         self
@@ -439,7 +438,7 @@ impl<
         } else {
             vec![TX::zero(); x.shape().1]
         };
-        let mut col_std: Vec<TX> = if scale {
+        let mut col_std: Vec<TX> = if center || scale {
             x.std_dev(0)
                 .iter()
                 .map(|&v| TX::from_f64(v).unwrap())
@@ -448,16 +447,17 @@ impl<
             vec![TX::one(); x.shape().1]
         };
 
-        // A column with zero variance is only centered, as in `StandardScaler`. Its mean is taken
-        // from the data so that it is centered to exactly 0 (the computed mean can be off by an ulp).
+        // A column with zero variance is not scaled. When centered, use its first value as the mean
+        // so that the column becomes exactly 0 (the computed mean can be off by an ulp).
         for (j, (mean, std)) in col_mean.iter_mut().zip(col_std.iter_mut()).enumerate() {
-            if !scale || *std > TX::zero() {
-                continue;
+            if *std <= TX::zero() {
+                if center {
+                    *mean = *x.get((0, j));
+                }
+                *std = TX::one();
+            } else if !scale {
+                *std = TX::one();
             }
-            if center {
-                *mean = *x.get((0, j));
-            }
-            *std = TX::one();
         }
 
         let mut scaled_x = x.clone();
@@ -470,16 +470,17 @@ impl<
     /// The weights are not rescaled: multiplying all weights by 2 has the same effect as dividing `alpha` by 2.
     /// A row with weight 0 is removed before the fit.
     ///
-    /// With `normalize = true`, `x` is centered and scaled with the weighted mean and the weighted standard deviation
-    /// of each column, `y` is centered with its weighted mean, and the intercept is computed from these means.
-    /// `normalize` controls feature scaling; `fit_intercept` controls centering and the intercept.
-    /// With `normalize = true`, a column that is constant on the rows with a positive weight is only centered, and its
-    /// coefficient is 0, as in `fit`.
+    /// `fit_intercept` controls centering and the intercept. When it is true, `x` and `y` are centered
+    /// with their weighted means. `normalize` controls feature scaling: when true, each column of `x`
+    /// is divided by its weighted standard deviation, whether or not it is centered.
+    /// A column with zero variance on the rows with positive weight is not scaled. If it is centered,
+    /// its first value is used as its mean so that the column becomes exactly zero.
     ///
     /// The checks are the same as in `fit`: `alpha` must be finite and >= 0, and `x` and `y` must be finite in the rows
     /// with a positive weight. Rows with weight 0 are removed before the checks, so they can contain any value.
-    /// With `alpha > 0`, fewer rows than columns are allowed. With `alpha = 0`, the number of rows with a positive weight
-    /// must be larger than the number of columns, and the error shows this number as `n_samples`.
+    /// With `alpha > 0`, fewer rows than columns are allowed. With `alpha = 0`, `fit_intercept = true`
+    /// requires more positive-weight rows than columns; `fit_intercept = false` requires at least as
+    /// many positive-weight rows as columns. An error shows the positive-weight row count as `n_samples`.
     /// The fit makes a copy of `x` and `y` with each row multiplied by `sqrt(w_i)`. These copies are additional allocations.
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - target values
@@ -559,7 +560,7 @@ impl<
         }
 
         let y_column: X = checked_from_iterator(y.iterator(0).map(|&v| TX::from(v)), n, 1)?;
-        // Without normalize, nothing is centered and the means are 0 and the std is 1
+        // `fit_intercept` controls centering; `normalize` controls scaling.
         let normalize = parameters.normalize;
         let (x_w, col_mean, col_std): (X, _, _) =
             rows.transform(x, parameters.fit_intercept, normalize)?;
@@ -1025,6 +1026,63 @@ mod tests {
         let lr = fit(RidgeRegressionSolverName::SVD, 0.).unwrap();
         assert_eq!(*lr.coefficients().get((1, 0)), 0.);
         assert!(mean_absolute_error(&lr.predict(&x).unwrap(), &y) < 1e-6);
+    }
+
+    #[test]
+    fn ridge_inexact_constant_column_without_scaling_gets_zero_coefficient() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[0.3, 0.1],
+            &[1.7, 0.1],
+            &[2.2, 0.1],
+            &[3.9, 0.1],
+            &[4.1, 0.1],
+            &[5.6, 0.1],
+        ])
+        .unwrap();
+        let y = vec![1.5, 4.6, 5.3, 8.9, 9.1, 12.4];
+        let parameters = RidgeRegressionParameters::default().with_normalize(false);
+
+        // With no penalty, Cholesky reports the singular system instead of returning a
+        // meaningless coefficient for the centered constant column.
+        assert!(RidgeRegression::fit(&x, &y, parameters.clone().with_alpha(0.0)).is_err());
+        assert!(
+            RidgeRegression::fit_with_weights(
+                &x,
+                &y,
+                &[1.0; 6],
+                parameters.clone().with_alpha(0.0)
+            )
+            .is_err()
+        );
+
+        let model = RidgeRegression::fit(&x, &y, parameters.clone().with_alpha(0.1)).unwrap();
+        assert_eq!(*model.coefficients().get((1, 0)), 0.0);
+
+        let weighted =
+            RidgeRegression::fit_with_weights(&x, &y, &[1.0; 6], parameters.with_alpha(0.1))
+                .unwrap();
+        assert_eq!(*weighted.coefficients().get((1, 0)), 0.0);
+    }
+
+    #[test]
+    fn ridge_normalizes_without_intercept_without_centering() {
+        let x: DenseMatrix<f64> =
+            DenseMatrix::from_2d_array(&[&[1., 5.], &[2., 5.], &[3., 5.], &[4., 5.]]).unwrap();
+        let y = vec![3., 5., 7., 9.];
+        let parameters = RidgeRegressionParameters::default()
+            .with_alpha(1.0)
+            .with_normalize(true)
+            .with_fit_intercept(false);
+
+        let model = RidgeRegression::fit(&x, &y, parameters.clone()).unwrap();
+        assert!((*model.coefficients().get((0, 0)) - 1.6305).abs() < 1e-4);
+        assert!((*model.coefficients().get((1, 0)) - 0.3810).abs() < 1e-4);
+        assert_eq!(*model.intercept(), 0.0);
+
+        let weighted = RidgeRegression::fit_with_weights(&x, &y, &[1.0; 4], parameters).unwrap();
+        assert!((*weighted.coefficients().get((0, 0)) - 1.6305).abs() < 1e-4);
+        assert!((*weighted.coefficients().get((1, 0)) - 0.3810).abs() < 1e-4);
+        assert_eq!(*weighted.intercept(), 0.0);
     }
 
     #[cfg_attr(
@@ -1512,7 +1570,7 @@ mod tests {
     )]
     #[test]
     fn fit_with_weights_constant_column() {
-        // as in `fit`, the constant column is only centered and its coefficient is 0
+        // With the intercept, the constant column is centered to zero and gets coefficient 0.
         let x = DenseMatrix::from_2d_array(&[&[1., 7.], &[2., 7.], &[3., 7.], &[4., 7.]]).unwrap();
         let y = [2.1, 3.9, 6.2, 7.8];
         for solver in SOLVERS {
