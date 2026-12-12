@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linear`: `Lasso` and `ElasticNet` get `fit_with_weights` methods. They minimize the weighted loss with the penalty scaled by the sum of the sample weights. Rows with weight 0 are removed before validation (#553).
 
 ### Changed
+- **Breaking change:** `RidgeRegressionParameters` and `RidgeRegressionSearchParameters` get a `fit_intercept` field, which defaults to `true`. With `normalize = false`, Ridge now fits an unpenalized intercept by default. Set `.with_fit_intercept(false)` to keep fitting through the origin. Normalization and intercept fitting are independent (#552).
 - `linear`: `Lasso` and `ElasticNet` center `X` and `y` when fitting an intercept, whether or not feature normalization is enabled. This makes the intercept unpenalized and keeps its fit independent of normalization. Lasso scales features by their standard deviation without centering when `fit_intercept` is false. A fitted Lasso with `fit_intercept` set to false stores a zero intercept, so prediction remains available.
 - `readers`: **Breaking change:** the `readers` module now needs both the `serde` and `std` features. Builds with `--no-default-features --features serde` do not include `readers` now. Enable `std` too (`--no-default-features --features std,serde`) to keep it. Default builds do not change, because `default` enables `std` (#415).
 - `dataset`: the internal dataset file writes (`serialize_data`) and the ignored `boston` and `digits` refresh tests now need the `std` feature.
