@@ -12,6 +12,7 @@ name: Release benchmarks
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 jobs:
   bench:
@@ -48,6 +49,12 @@ jobs:
           [patch.crates-io]
           smartcore = { path = "../smartcore" }
           CFG
+          ref_mm=$(sed -nE 's/^version = "([0-9]+\.[0-9]+)\.[0-9]+.*$/\1/p' Cargo.toml | head -1)
+          if [ -z "$ref_mm" ]; then
+            echo "::error::could not read smartcore version from Cargo.toml" >&2
+            exit 1
+          fi
+          sed -i -E "s/(smartcore = \{ version = \")([^\"]+)(\")/\1${ref_mm}\3/" ../smartcore-benches/Cargo.toml
 
       - name: Build benches (no-run)
         working-directory: ../smartcore-benches
@@ -56,19 +63,45 @@ jobs:
       - name: Run criterion benchmarks
         working-directory: ../smartcore-benches
         run: |
+          set -o pipefail
           mkdir -p bench-output
-          cargo bench -- --output-format bencher | tee bench-output/criterion.json
+          cargo bench \
+            --bench distance --bench fastpair --bench linear --bench naive_bayes --bench svc \
+            --bench matmul --bench ab --bench svd --bench cover_tree --bench iterator_mut \
+            --bench random_forest_regressor --bench extra_trees_regressor --bench decision_tree_classifier --bench random_forest_classifier \
+            --bench lasso --bench elastic_net \
+            -- --output-format bencher \
+            | tee bench-output/criterion.json
+
+      - name: Install iai-callgrind-runner
+        working-directory: ../smartcore-benches
+        run: |
+          ver=$(grep -A1 '^name = "iai-callgrind-runner"$' Cargo.lock | grep version | sed -E 's/version = "([^"]+)".*/\1/')
+          if [ -z "$ver" ]; then
+            echo "::error::could not resolve iai-callgrind-runner version from Cargo.lock" >&2
+            exit 1
+          fi
+          cargo install iai-callgrind-runner --version "$ver" --locked
 
       - name: Run iai-callgrind benchmarks
         working-directory: ../smartcore-benches
         run: |
+          set -o pipefail
+          mkdir -p bench-output
           for bench in iai_matmul iai_ab iai_svd iai_cover_tree iai_iterator_mut; do
-            cargo bench --bench "$bench" -- --save-baseline=release 2>&1 | tee "bench-output/${bench}.json" || true
+            cargo bench --bench "$bench" -- --save-baseline=release 2>&1 | tee "bench-output/${bench}.json"
           done
+
+      - name: Stage benchmark results for upload
+        if: always()
+        run: |
+          if [ -d ../smartcore-benches/bench-output ]; then
+            cp -R ../smartcore-benches/bench-output ./bench-output
+          fi
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v4
         with:
           name: release-benchmark-results
-          path: ../smartcore-benches/bench-output/
+          path: bench-output/
           retention-days: 90
