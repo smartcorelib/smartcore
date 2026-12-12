@@ -54,8 +54,8 @@ pub struct LassoParameters {
     /// Controls the strength of the penalty to the loss function.
     pub alpha: f64,
     #[cfg_attr(feature = "serde", serde(default))]
-    /// If true the regressors X will be normalized before regression
-    /// by subtracting the mean and dividing by the standard deviation.
+    /// If true, scale each regressor by its standard deviation before regression.
+    /// Center each regressor only when `fit_intercept` is true.
     pub normalize: bool,
     #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
@@ -102,7 +102,8 @@ impl LassoParameters {
         self.alpha = alpha;
         self
     }
-    /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
+    /// If true, scale each regressor by its standard deviation before regression.
+    /// Center each regressor only when `fit_intercept` is true.
     pub fn with_normalize(mut self, normalize: bool) -> Self {
         self.normalize = normalize;
         self
@@ -436,19 +437,17 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
             for (j, &mean) in x_mean.iter().enumerate() {
                 value -= coefficients[j].to_f64().ok_or_else(conversion_error)? * mean;
             }
-            Some(TX::from_f64(value).ok_or_else(conversion_error)?)
+            TX::from_f64(value).ok_or_else(conversion_error)?
         } else {
-            None
+            TX::zero()
         };
-        if coefficients.iter().any(|value| !value.is_finite())
-            || intercept.is_some_and(|value| !value.is_finite())
-        {
+        if coefficients.iter().any(|value| !value.is_finite()) || !intercept.is_finite() {
             return Err(Failed::fit("The weighted solution is not finite"));
         }
 
         Ok(Lasso {
             coefficients: Some(X::from_column(&coefficients)),
-            intercept,
+            intercept: Some(intercept),
             _phantom_ty: PhantomData,
             _phantom_y: PhantomData,
         })
@@ -487,11 +486,11 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
                 .zip(&col_mean)
                 .map(|(&coefficient, &mean)| coefficient * mean)
                 .sum();
-            Some(y_mean - xw_mean)
+            y_mean - xw_mean
         } else {
-            None
+            TX::zero()
         };
-        Ok((X::from_column(&coefficients), intercept))
+        Ok((X::from_column(&coefficients), Some(intercept)))
     }
 
     #[cfg(feature = "lazy-normalization")]
@@ -539,11 +538,11 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
                 .zip(&centers)
                 .map(|(&coefficient, &mean)| coefficient * mean)
                 .sum();
-            Some(y_mean - xw_mean)
+            y_mean - xw_mean
         } else {
-            None
+            TX::zero()
         };
-        Ok((X::from_column(&coefficients), intercept))
+        Ok((X::from_column(&coefficients), Some(intercept)))
     }
 
     /// Predict target values from `x`
@@ -585,23 +584,10 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         } else {
             vec![TX::zero(); x.shape().1]
         };
-        let means: Vec<TX> = x
-            .mean_by(0)
-            .iter()
-            .map(|&v| TX::from_f64(v).unwrap())
-            .collect();
         let col_std: Vec<TX> = x
             .std_dev(0)
             .iter()
-            .zip(&means)
-            .map(|(&std, &mean)| {
-                let std = TX::from_f64(std).unwrap();
-                if center {
-                    std
-                } else {
-                    (std * std + mean * mean).sqrt()
-                }
-            })
+            .map(|&std| TX::from_f64(std).unwrap())
             .collect();
 
         for (i, col_std_i) in col_std.iter().enumerate() {
@@ -719,7 +705,12 @@ mod tests {
                             assert!((actual - expected).abs().to_f64().unwrap() < 10.0 * tolerance);
                         }
                     } else {
-                        assert!(model.intercept.is_none());
+                        assert_eq!(*model.intercept(), T::zero());
+                        let prediction = model.predict(&x).unwrap();
+                        for (i, &actual) in prediction.iter().enumerate() {
+                            let expected = (0..2).map(|j| *x.get((i, j)) * expected[j]).sum::<T>();
+                            assert!((actual - expected).abs().to_f64().unwrap() < 10.0 * tolerance);
+                        }
                     }
                     assert!(
                         x.iterator(0)
@@ -958,7 +949,8 @@ mod tests {
             0.,
         ];
         assert!(mean_absolute_error(&w, &expected_w) < 1e-6);
-        assert_eq!(fit_result.intercept, None);
+        assert_eq!(fit_result.intercept, Some(0.0));
+        assert!(fit_result.predict(&x).is_ok());
     }
 
     #[cfg_attr(
@@ -1016,11 +1008,11 @@ mod tests {
                         .iterator(0)
                         .copied()
                         .collect::<Vec<_>>(),
-                    1e-1,
+                    1e-8,
                 );
                 match (weighted.intercept, repeated.intercept) {
                     (Some(weighted), Some(repeated)) => {
-                        assert!((weighted - repeated).abs() < 1e-1);
+                        assert!((weighted - repeated).abs() < 1e-8);
                     }
                     (None, None) => {}
                     _ => panic!("weighted and repeated fits must agree on intercept settings"),
@@ -1043,6 +1035,8 @@ mod tests {
                 let weighted =
                     Lasso::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
                 let unweighted = Lasso::fit(&x, &y, parameters).unwrap();
+                assert!(weighted.predict(&x).is_ok());
+                assert!(unweighted.predict(&x).is_ok());
                 crate::linear::sample_weight::test_data::assert_close(
                     weighted.coefficients().iterator(0).copied(),
                     &unweighted

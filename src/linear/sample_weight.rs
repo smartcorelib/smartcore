@@ -83,8 +83,9 @@ impl<'a> WeightedRows<'a> {
 
     /// Returns the rows of `m` with a positive weight, with row `i` multiplied by `sqrt(w_i)`.
     /// With `center`, the weighted mean of each column is subtracted first.
-    /// With `scale`, each column is also divided by its weighted standard deviation. A column with
-    /// standard deviation 0 in `T` is not scaled, and with `center` its first value is used as its mean.
+    /// With `scale`, each column is divided by its weighted standard deviation, even when `center`
+    /// is false. A column with standard deviation 0 in `T` is not scaled, and with `center` its
+    /// first value is used as its mean.
     /// Also returns the means (0 without `center`) and the standard deviations (1 without `scale`) in `f64`.
     /// The values are computed in `f64` and then converted to `T`.
     ///
@@ -115,16 +116,12 @@ impl<'a> WeightedRows<'a> {
                 // The deviations are taken from the first value of the column, so they are exactly 0
                 // for a constant column. The computed mean can differ from that value by a rounding error.
                 let first = value(self.rows[0], j).ok_or_else(conversion_error)?;
-                let shift = if center { first } else { 0.0 };
-                let deviation = |i: usize| Ok(value(i, j).ok_or_else(conversion_error)? - shift);
-                let mean_deviation = if center {
-                    self.rows
-                        .iter()
-                        .map(|&i| Ok(share(i) * deviation(i)?))
-                        .sum::<Result<f64, Failed>>()?
-                } else {
-                    0.0
-                };
+                let deviation = |i: usize| Ok(value(i, j).ok_or_else(conversion_error)? - first);
+                let mean_deviation = self
+                    .rows
+                    .iter()
+                    .map(|&i| Ok(share(i) * deviation(i)?))
+                    .sum::<Result<f64, Failed>>()?;
                 let variance = self
                     .rows
                     .iter()
@@ -272,6 +269,26 @@ mod tests {
         test_data::assert_close(
             out.iterator(0).copied(),
             &[1.0, 10.0, 2f64.sqrt() * 2.0, 2f64.sqrt() * 10.0, 4.0, 13.0],
+            1e-12,
+        );
+        let (out, mean, std): (DenseMatrix<f64>, Vec<f64>, Vec<f64>) =
+            rows.transform(&x, false, true).unwrap();
+        assert_eq!(mean, vec![0.0; 2]);
+        test_data::assert_close(
+            std.iter().copied(),
+            &[1.1875f64.sqrt(), 1.6875f64.sqrt()],
+            1e-12,
+        );
+        test_data::assert_close(
+            out.iterator(0).copied(),
+            &[
+                1.0 / std[0],
+                10.0 / std[1],
+                2f64.sqrt() * 2.0 / std[0],
+                2f64.sqrt() * 10.0 / std[1],
+                4.0 / std[0],
+                13.0 / std[1],
+            ],
             1e-12,
         );
 
