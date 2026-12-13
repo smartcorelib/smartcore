@@ -90,9 +90,11 @@ impl<T: RealNumber, M: Array2<T>, E: Predictor<M, M::RowVector>, C: Clone>
 
         for parameters in parameters_search {
             let result = cross_validate(&estimator, x, y, &parameters, &cv, &score)?;
-            if best_result.is_none()
-                || result.mean_test_score() > best_result.as_ref().unwrap().mean_test_score()
-            {
+            let is_better = match best_result.as_ref() {
+                None => true,
+                Some(best) => is_better_score(result.mean_test_score(), best.mean_test_score()),
+            };
+            if is_better {
                 best_parameters = Some(parameters);
                 best_result = Some(result);
             }
@@ -151,6 +153,10 @@ impl<
     ) -> Result<Self, Failed> {
         GridSearchCV::fit(x, y, parameters)
     }
+}
+
+fn is_better_score<T: RealNumber>(candidate: T, best: T) -> bool {
+    !candidate.is_nan() && (best.is_nan() || candidate > best)
 }
 
 impl<T: RealNumber, M: Array2<T>, C: Clone, E: Predictor<M, M::RowVector>>
