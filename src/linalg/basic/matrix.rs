@@ -161,9 +161,7 @@ impl<'a, T: Debug + Display + Copy + Sized> DenseMatrixView<'a, T> {
         vcols: Range<usize>,
     ) -> Result<Self, Failed> {
         if !m.is_valid_view(m.shape().0, m.shape().1, &vrows, &vcols) {
-            Err(Failed::input(
-                "The specified view is outside of the matrix range",
-            ))
+            Err(m.view_error(&vrows, &vcols))
         } else {
             let (start, end, stride) =
                 m.stride_range(m.shape().0, m.shape().1, &vrows, &vcols, m.column_major);
@@ -213,9 +211,7 @@ impl<'a, T: Debug + Display + Copy + Sized> DenseMatrixMutView<'a, T> {
         vcols: Range<usize>,
     ) -> Result<Self, Failed> {
         if !m.is_valid_view(m.shape().0, m.shape().1, &vrows, &vcols) {
-            Err(Failed::input(
-                "The specified view is outside of the matrix range",
-            ))
+            Err(m.view_error(&vrows, &vcols))
         } else {
             let (start, end, stride) =
                 m.stride_range(m.shape().0, m.shape().1, &vrows, &vcols, m.column_major);
@@ -352,6 +348,14 @@ impl<T: Debug + Display + Copy + Sized> DenseMatrix<T> {
             && vcols.start <= vcols.end
             && vrows.end <= n_rows
             && vcols.end <= n_cols
+    }
+
+    /// The error for a view that is not valid. It gives the requested ranges and the shape of the matrix.
+    fn view_error(&self, vrows: &Range<usize>, vcols: &Range<usize>) -> Failed {
+        Failed::input(&format!(
+            "The specified view: (cols: {vcols:?}, rows: {vrows:?}) is outside of the matrix range: (cols: {}, rows: {})",
+            self.ncols, self.nrows
+        ))
     }
 
     /// Compute the range of the requested view: start, end, size of the slice.
@@ -805,6 +809,24 @@ mod tests {
         #[expect(clippy::reversed_empty_ranges)]
         let v = DenseMatrixView::new(&x, 0..3, 4..3);
         assert!(v.is_err());
+    }
+
+    #[test]
+    fn test_shape_errors_give_the_sizes() {
+        let err = DenseMatrix::new(2, 3, vec![1.; 5], false).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Error in input, check parameters: The specified shape: (cols: 3, rows: 2) \
+             does not align with data len: 5"
+        );
+
+        let mut x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        let expected = "Error in input, check parameters: The specified view: (cols: 1..4, rows: 0..2) \
+                        is outside of the matrix range: (cols: 3, rows: 2)";
+        let err = DenseMatrixView::new(&x, 0..2, 1..4).err().unwrap();
+        assert_eq!(err.to_string(), expected);
+        let err = DenseMatrixMutView::new(&mut x, 0..2, 1..4).err().unwrap();
+        assert_eq!(err.to_string(), expected);
     }
 
     #[test]
