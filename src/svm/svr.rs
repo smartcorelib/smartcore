@@ -336,7 +336,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         y: &'a Y,
         parameters: &'a SVRParameters<T>,
     ) -> Optimizer<'a, T> {
-        let (n, _) = x.shape();
+        let (n, m) = x.shape();
 
         let mut support_vectors: Vec<SupportVector<T>> = Vec::with_capacity(n);
 
@@ -353,7 +353,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
                 .unwrap();
             support_vectors.push(SupportVector::<T>::new(
                 i,
-                Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), n),
+                Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m),
                 T::from(*y.get(i)).unwrap(),
                 parameters.eps,
                 k,
@@ -729,5 +729,28 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    /// SVR's support vectors keep every feature too: with 8 rows and 16
+    /// features, predicting on one full-width row used to panic (issue #575).
+    #[test]
+    fn svr_predicts_with_more_features_than_rows() {
+        let (n, m) = (8usize, 16usize);
+        let mut data = vec![0.0_f64; n * m];
+        let y: Vec<f64> = (0..n).map(|i| i as f64 - 4.0).collect();
+        for r in 0..n {
+            data[r * m + 12] = y[r];
+        }
+        let x = DenseMatrix::new(n, m, data, false).unwrap();
+        let parameters = SVRParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_c(100.0)
+            .with_eps(0.01);
+        let model = SVR::fit(&x, &y, &parameters).unwrap();
+
+        let q = DenseMatrix::new(1, m, vec![1.0_f64; m], false).unwrap();
+        let y_hat = model.predict(&q).expect("predict on a 1 x 16 row");
+        assert_eq!(y_hat.len(), 1);
+        assert!(y_hat[0].is_finite());
     }
 }
