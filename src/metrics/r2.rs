@@ -37,6 +37,10 @@ use crate::metrics::Metrics;
 ///
 /// These are the default values of scikit-learn `r2_score`. A `NaN` in `y_true` or `y_pred`,
 /// or an infinite (`inf` / `-inf`) value in `y_true`, always gives `NaN`.
+///
+/// Intermediate sums and squared differences are accumulated in `f64` so integer targets do not
+/// truncate the mean or overflow (`i64`/`u64` values above `2^53` lose precision when converted to
+/// `f64`, and `f32` scores can be slightly more accurate).
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 pub struct R2<T> {
@@ -95,6 +99,9 @@ impl<T: Number> Metrics<T> for R2<T> {
         } else {
             sum / n as f64
         };
+        if !mean.is_finite() {
+            return f64::NAN;
+        }
 
         let mut ss_tot = 0.0_f64;
         let mut ss_res = 0.0_f64;
@@ -312,5 +319,16 @@ mod tests {
                 .get_score(&vec![f64::INFINITY, 1., 2.], &vec![1., 1., 2.])
                 .is_nan()
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn r2_non_constant_f32() {
+        let f32_true: Vec<f32> = vec![1.0, 2.0, 2.0];
+        let f32_pred: Vec<f32> = vec![1.0, 2.0, 3.0];
+        assert!((R2::new().get_score(&f32_true, &f32_pred) - (-0.5)).abs() < 1e-6);
     }
 }
