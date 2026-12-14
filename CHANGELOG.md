@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `svm`: You can now use all four `Kernels` constructors and the `with_gamma`, `with_degree`, and `with_coef0` methods in constant expressions (#226).
+
 ### Changed
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
 
