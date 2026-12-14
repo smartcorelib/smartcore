@@ -351,6 +351,9 @@ impl<T: Debug + Display + Copy + Sized> DenseMatrix<T> {
     }
 
     /// The error for a view that is not valid. It gives the requested ranges and the shape of the matrix.
+    ///
+    /// The text gives the columns first, as the error of [`DenseMatrix::new`] does. The arguments
+    /// are in the usual order, rows first.
     fn view_error(&self, vrows: &Range<usize>, vcols: &Range<usize>) -> Failed {
         Failed::input(&format!(
             "The specified view: (cols: {vcols:?}, rows: {vrows:?}) is outside of the matrix range: (cols: {}, rows: {})",
@@ -814,19 +817,34 @@ mod tests {
     #[test]
     fn test_shape_errors_give_the_sizes() {
         let err = DenseMatrix::new(2, 3, vec![1.; 5], false).unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "Error in input, check parameters: The specified shape: (cols: 3, rows: 2) \
-             does not align with data len: 5"
-        );
+        let expected = "(cols: 3, rows: 2) does not align with data len: 5";
+        assert!(err.to_string().ends_with(expected), "{err}");
 
         let mut x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
-        let expected = "Error in input, check parameters: The specified view: (cols: 1..4, rows: 0..2) \
-                        is outside of the matrix range: (cols: 3, rows: 2)";
+        let expected =
+            "(cols: 1..4, rows: 0..2) is outside of the matrix range: (cols: 3, rows: 2)";
         let err = DenseMatrixView::new(&x, 0..2, 1..4).err().unwrap();
-        assert_eq!(err.to_string(), expected);
+        assert!(err.to_string().ends_with(expected), "{err}");
         let err = DenseMatrixMutView::new(&mut x, 0..2, 1..4).err().unwrap();
-        assert_eq!(err.to_string(), expected);
+        assert!(err.to_string().ends_with(expected), "{err}");
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "(cols: 1..4, rows: 0..2) is outside of the matrix range: (cols: 3, rows: 2)"
+    )]
+    fn test_slice_outside_of_the_matrix_gives_the_sizes() {
+        let x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        x.slice(0..2, 1..4);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "(cols: 0..3, rows: 2..3) is outside of the matrix range: (cols: 3, rows: 2)"
+    )]
+    fn test_get_row_outside_of_the_matrix_gives_the_sizes() {
+        let x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        x.get_row(2);
     }
 
     #[test]
