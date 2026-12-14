@@ -237,17 +237,22 @@ mod tests {
         }
 
         let empty: Vec<i32> = vec![];
+        let one = vec![1];
         let x = vec![1, 2, 3];
         assert!(is_empty(&empty));
+        assert!(!is_empty(&one));
         assert!(!is_empty(&x));
         assert!(is_empty(&empty.as_slice()));
+        assert!(!is_empty(&one.as_slice()));
         assert!(!is_empty(&x.as_slice()));
 
         assert!(x.slice(0..0).is_empty());
+        assert!(!x.slice(1..2).is_empty());
         assert!(!x.slice(0..3).is_empty());
 
         let mut y = vec![1, 2, 3];
         assert!(y.slice_mut(0..0).is_empty());
+        assert!(!y.slice_mut(2..3).is_empty());
         assert!(!y.slice_mut(0..3).is_empty());
     }
 
