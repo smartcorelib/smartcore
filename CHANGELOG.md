@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#593). Training and `predict` agree and always route `NaN` values to the false branch without panicking. The random splitter accepts finite endpoints even when their difference overflows.
 - `linalg`: `DenseMatrix::new` and `DenseMatrix::from_2d_vec` use checked multiplication for `nrows * ncols` so overflowing dimensions return `Err(Failed)` instead of panicking (#460).
 - `ensemble`: `RandomForestRegressor` and `ExtraTreesRegressor` accumulate tree predictions and compute their mean in `f64` before converting once to the target type (#607). Before this change, each tree prediction was truncated to the target type before summing, biasing integer-target predictions downward and risking overflow for narrow integer types or large tree counts.
+- `svm`: `SVC::fit`, `MultiClassSVC::fit` and `SVR::fit` return the kernel error when a kernel parameter is not set (for example, `Kernels::rbf()` without `with_gamma()`). `SVC::fit` and `MultiClassSVC::fit` return an error when `C` is not > 0. Before this change, these inputs caused a panic.
 
 ## [0.9.1] - 2026-12-16
 
