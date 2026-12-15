@@ -297,6 +297,7 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
     /// * `x` - _NxM_ matrix with _N_ observations and _M_ features in each observation.
     /// * `y` - target values
     /// * `sample_weights` - _N_ weights, one for each row of `x`. The weights must be finite and non-negative, and their sum must be positive and finite.
+    ///   They are `f64` for every type of `x`, as in the other linear models, and are converted to `TX` after they are scaled.
     ///   A row with weight 0 has no effect on the fit, and it can contain values that are not finite.
     /// * `parameters` - other parameters, use `Default::default()` to set parameters to default values.
     ///
@@ -371,23 +372,40 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
 
         // Divide the weights and alpha by the mean weight of the rows in the fit. This divides the
         // loss by a constant, thus the solution is the same. This makes the stop criterion
-        // independent of the units of the weights, and equal weights become 1.
-        let (rows, weights, weight_scale) = match sample_weights {
+        // independent of the units of the weights, and equal weights become 1. The weights are
+        // first divided by the largest one: their sum is then at least 1, so a tiny mean weight
+        // does not overflow.
+        // Without weights, `fit` uses the same code with weight 1 for each row. The two vectors of
+        // `n` values are small next to the work of each iteration.
+        let (rows, weights, largest, scale) = match sample_weights {
             Some(sample_weights) => {
                 let rows = WeightedRows::new(sample_weights, n)?;
-                let scale = rows.len() as f64 / rows.sum();
-                let weights: Vec<f64> = sample_weights.iter().map(|&w_i| w_i * scale).collect();
-                (rows.indices().to_vec(), weights, scale)
+                let largest = rows
+                    .indices()
+                    .iter()
+                    .map(|&i| sample_weights[i])
+                    .fold(0.0, f64::max);
+                let sum: f64 = rows
+                    .indices()
+                    .iter()
+                    .map(|&i| sample_weights[i] / largest)
+                    .sum();
+                let scale = rows.len() as f64 / sum;
+                let weights: Vec<f64> = sample_weights
+                    .iter()
+                    .map(|&w_i| w_i / largest * scale)
+                    .collect();
+                (rows.indices().to_vec(), weights, largest, scale)
             }
-            None => ((0..n).collect(), vec![1.0; n], 1.0),
+            None => ((0..n).collect(), vec![1.0; n], 1.0, 1.0),
         };
 
         let alpha = parameters
             .alpha
             .to_f64()
-            .and_then(|alpha| TX::from_f64(alpha * weight_scale))
+            .and_then(|alpha| TX::from_f64(alpha / largest * scale))
             .ok_or_else(conversion_error)?;
-        // the sum of the weights can be so small that the division above overflows
+        // with tiny weights, alpha divided by the mean weight can overflow; alpha 0 stays 0
         if !alpha.is_finite() {
             return Err(Failed::fit("The weighted regularization is not finite"));
         }
@@ -399,7 +417,12 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             return Err(Failed::fit("X should contain only finite values"));
         }
 
-        let mut y: Vec<TX> = y.iterator(0).map(|&v| TX::from(v).unwrap()).collect();
+        // A value that `TX` cannot hold becomes NaN: an error in a row of the fit, and no outlier
+        // in a row with weight 0.
+        let mut y: Vec<TX> = y
+            .iterator(0)
+            .map(|&v| TX::from(v).unwrap_or_else(TX::nan))
+            .collect();
 
         if !rows.iter().all(|&i| y[i].is_finite()) {
             return Err(Failed::fit("y should contain only finite values"));
@@ -820,7 +843,18 @@ mod tests {
         assert!((a.scale() - b.scale()).abs() <= tol);
     }
 
-    // Expected values are from sklearn.linear_model.HuberRegressor with `sample_weight`.
+    // Expected values are from sklearn.linear_model.HuberRegressor with `sample_weight`:
+    //
+    //     import numpy as np
+    //     from sklearn.linear_model import HuberRegressor
+    //     X, y = ...  # the values of data_with_outliers()
+    //     w = np.resize([0.5, 2.0, 1.0, 3.0, 0.25, 1.5, 2.5, 1.0], 20)
+    //     for epsilon, alpha, fit_intercept in [(1.35, 1e-4, True), (1.35, 2.0, True),
+    //                                          (1.1, 0.5, False), (2.0, 0.5, True)]:
+    //         m = HuberRegressor(epsilon=epsilon, alpha=alpha, fit_intercept=fit_intercept,
+    //                            tol=1e-8, max_iter=1000).fit(X, y, sample_weight=w)
+    //         print(m.coef_, m.intercept_, m.scale_, np.flatnonzero(m.outliers_))
+    //
     // The last digits are from the solution of the equations "gradient = 0" for the same outliers,
     // because the result of scikit-learn has an error of up to 4e-5 here.
     #[cfg_attr(
@@ -1032,6 +1066,12 @@ mod tests {
         assert_eq!(
             fit(&[1e-315; 20]),
             Failed::fit("The weighted regularization is not finite")
+        );
+        // without regularization, the same tiny weights give the fit with weight 1
+        let unregularized = HuberRegressorParameters::default().with_alpha(0.0);
+        assert_eq!(
+            HuberRegressor::fit_with_weights(&x, &y, &[1e-315; 20], unregularized.clone()),
+            HuberRegressor::fit(&x, &y, unregularized)
         );
 
         // the rows with a positive weight must contain finite values
