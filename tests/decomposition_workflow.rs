@@ -88,8 +88,8 @@ fn svd_singular_values_ordered_workflow() {
 
     let svd = x.svd().expect("SVD decomposition");
     let s = &svd.s;
-    for i in 0..s.len() {
-        assert!(s[i] >= -1e-10, "negative singular value at {i}: {}", s[i]);
+    for (i, value) in s.iter().enumerate() {
+        assert!(*value >= -1e-10, "negative singular value at {i}: {value}");
     }
     for i in 1..s.len() {
         assert!(

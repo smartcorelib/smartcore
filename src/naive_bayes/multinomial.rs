@@ -40,7 +40,9 @@ use num_traits::Unsigned;
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
-use crate::naive_bayes::{BaseNaiveBayes, NBDistribution};
+use crate::naive_bayes::{
+    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape2D,
+};
 use crate::numbers::basenum::Number;
 
 #[cfg(feature = "serde")]
@@ -66,14 +68,17 @@ struct MultinomialNBDistribution<T: Number> {
 
 impl<T: Number> fmt::Display for MultinomialNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "MultinomialNBDistribution {{")?;
-        writeln!(f, "    class_labels: {:?},", self.class_labels)?;
-        writeln!(f, "    class_count: {:?},", self.class_count)?;
-        writeln!(f, "    class_priors: {:?},", self.class_priors)?;
-        writeln!(f, "    feature_log_prob: {:?},", self.feature_log_prob)?;
-        writeln!(f, "    feature_count: {:?},", self.feature_count)?;
-        writeln!(f, "    n_features: {:?},", self.n_features)?;
-        write!(f, "}}")
+        f.debug_struct("MultinomialNBDistribution")
+            .field("class_labels", &InlineDebug(&self.class_labels))
+            .field("class_count", &InlineDebug(&self.class_count))
+            .field("class_priors", &InlineDebug(&self.class_priors))
+            .field("n_features", &self.n_features)
+            .field(
+                "feature_log_prob",
+                &Shape2D::from_rows(&self.feature_log_prob),
+            )
+            .field("feature_count", &Shape2D::from_rows(&self.feature_count))
+            .finish()
     }
 }
 
@@ -310,15 +315,20 @@ pub struct MultinomialNB<
     inner: Option<BaseNaiveBayes<TX, TY, X, Y, MultinomialNBDistribution<TY>>>,
 }
 
+/// Formats a compact, class-bounded summary of the model (class labels, counts,
+/// priors, `n_features`, and parameter array shapes) without a trailing newline.
+/// Supports `{:#}` for indented multi-line output; use `Debug` (`{:?}` / `{:#?}`)
+/// to inspect full parameter arrays.
 impl<TX: Number + Unsigned, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Array1<TY>> fmt::Display
     for MultinomialNB<TX, TY, X, Y>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "MultinomialNB:")?;
+        let mut s = f.debug_struct("MultinomialNB");
         match self.inner.as_ref() {
-            Some(inner) => write!(f, "inner: {inner}"),
-            None => write!(f, "inner: None"),
-        }
+            Some(inner) => s.field("inner", &DisplayAsDebug(inner)),
+            None => s.field("inner", &NoneToken),
+        };
+        s.finish()
     }
 }
 
@@ -527,7 +537,7 @@ mod tests {
         );
 
         // test display
-        println!("{}", &nb);
+        println!("{}", nb);
 
         let y_hat = nb.predict(&x).unwrap();
 
@@ -601,28 +611,34 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn display_shows_distribution_fields() {
+    fn display_shows_distribution_summary() {
         let x =
             DenseMatrix::<u32>::from_2d_array(&[&[1, 2, 0], &[0, 2, 1], &[0, 1, 0], &[0, 1, 1]])
                 .unwrap();
         let y: Vec<u32> = vec![0, 0, 0, 1];
         let mnb = MultinomialNB::fit(&x, &y, Default::default()).unwrap();
 
-        let display = mnb.to_string();
-        assert!(display.starts_with("MultinomialNB:"));
-        for field in [
-            "class_labels",
-            "class_count",
-            "class_priors",
-            "feature_log_prob",
-            "feature_count",
-            "n_features",
-        ] {
-            assert!(display.contains(field), "missing {field} in {display}");
-        }
-        assert!(!display.to_lowercase().contains("phantom"));
+        assert_eq!(
+            mnb.to_string(),
+            "MultinomialNB { inner: MultinomialNBDistribution { class_labels: [0, 1], class_count: [3, 1], class_priors: [0.75, 0.25], n_features: 3, feature_log_prob: [2 x 3], feature_count: [2 x 3] } }"
+        );
+        assert_eq!(
+            format!("{mnb:#}"),
+            concat!(
+                "MultinomialNB {\n",
+                "    inner: MultinomialNBDistribution {\n",
+                "        class_labels: [0, 1],\n",
+                "        class_count: [3, 1],\n",
+                "        class_priors: [0.75, 0.25],\n",
+                "        n_features: 3,\n",
+                "        feature_log_prob: [2 x 3],\n",
+                "        feature_count: [2 x 3],\n",
+                "    },\n",
+                "}"
+            )
+        );
 
         let unfitted: MultinomialNB<u32, u32, DenseMatrix<u32>, Vec<u32>> = MultinomialNB::new();
-        assert_eq!(unfitted.to_string(), "MultinomialNB:\ninner: None");
+        assert_eq!(unfitted.to_string(), "MultinomialNB { inner: None }");
     }
 }

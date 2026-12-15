@@ -194,7 +194,7 @@ impl<'a, T: RealNumber + FloatNumber, M: Array2<T>> FastPair<'a, T, M> {
     // Compute distances from input to all other points in data-structure.
     // input is the row index of the sample matrix
     //
-    #[expect(dead_code)]
+    #[allow(dead_code)]
     fn distances_from(&self, index_row: usize) -> Vec<PairwiseDistance<T>> {
         let mut distances = Vec::<PairwiseDistance<T>>::with_capacity(self.samples.shape().0);
         for other in self.neighbours.iter() {

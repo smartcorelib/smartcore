@@ -34,6 +34,7 @@ use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
 use crate::linear::lasso_optimizer::InteriorPointOptimizer;
 #[cfg(feature = "lazy-normalization")]
 use crate::linear::lazy_normalization::LazyDesign;
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator, conversion_error};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 use crate::numbers::realnum::RealNumber;
@@ -53,8 +54,8 @@ pub struct LassoParameters {
     /// Controls the strength of the penalty to the loss function.
     pub alpha: f64,
     #[cfg_attr(feature = "serde", serde(default))]
-    /// If true the regressors X will be normalized before regression
-    /// by subtracting the mean and dividing by the standard deviation.
+    /// If true, scale each regressor by its standard deviation before regression.
+    /// Center each regressor only when `fit_intercept` is true.
     pub normalize: bool,
     #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
@@ -101,7 +102,8 @@ impl LassoParameters {
         self.alpha = alpha;
         self
     }
-    /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
+    /// If true, scale each regressor by its standard deviation before regression.
+    /// Center each regressor only when `fit_intercept` is true.
     pub fn with_normalize(mut self, normalize: bool) -> Self {
         self.normalize = normalize;
         self
@@ -356,6 +358,101 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         })
     }
 
+    /// Fits Lasso regression with one non-negative weight for each sample.
+    ///
+    /// The fit minimizes the weighted sum of squared errors plus the L1 penalty, with the penalty
+    /// scaled by the sum of the weights. Zero-weight rows are removed before data validation.
+    /// Weighted fits materialise the rows after applying the square root of each weight.
+    ///
+    /// # Errors
+    /// Returns an error for invalid parameters, weights, row counts, non-finite data in positive
+    /// weight rows, or when weighted data cannot be represented by `TX`.
+    pub fn fit_with_weights(
+        x: &X,
+        y: &Y,
+        sample_weights: &[f64],
+        parameters: LassoParameters,
+    ) -> Result<Lasso<TX, TY, X, Y>, Failed> {
+        let (n, p) = x.shape();
+        if !parameters.alpha.is_finite() || parameters.alpha < 0.0 {
+            return Err(Failed::fit("alpha should be finite and >= 0"));
+        }
+        if !parameters.tol.is_finite() || parameters.tol <= 0.0 {
+            return Err(Failed::fit("tol should be finite and > 0"));
+        }
+        if parameters.max_iter == 0 {
+            return Err(Failed::fit("max_iter should be > 0"));
+        }
+        if y.shape() != n {
+            return Err(Failed::fit("Number of rows in X should = len(y)"));
+        }
+
+        let rows = WeightedRows::new(sample_weights, n)?;
+        if rows.len() < p {
+            return Err(Failed::fit(
+                "Number of rows in X should be >= number of columns in X",
+            ));
+        }
+        let finite = |i: usize| {
+            (0..p).all(|j| x.get((i, j)).is_finite())
+                && TX::from(*y.get(i)).is_some_and(|value| value.is_finite())
+        };
+        if !rows.indices().iter().all(|&i| finite(i)) {
+            return Err(Failed::fit("X and y should only contain finite values"));
+        }
+
+        let y_column: X = checked_from_iterator(
+            y.iterator(0).enumerate().map(|(i, &value)| {
+                TX::from(value).or_else(|| (sample_weights[i] == 0.0).then_some(TX::zero()))
+            }),
+            n,
+            1,
+        )?;
+        let (x_weighted, x_mean, x_std): (X, _, _) =
+            rows.transform(x, parameters.fit_intercept, parameters.normalize)?;
+        let (y_weighted, y_mean, _): (X, _, _) =
+            rows.transform(&y_column, parameters.fit_intercept, false)?;
+        let y_weighted: Vec<TX> = y_weighted.iterator(0).copied().collect();
+        let lambda = TX::from_f64(parameters.alpha * rows.sum()).ok_or_else(conversion_error)?;
+        if !lambda.is_finite() {
+            return Err(Failed::fit("The weighted regularization is not finite"));
+        }
+
+        let mut optimizer = InteriorPointOptimizer::new(&x_weighted, p);
+        let mut coefficients = optimizer.optimize(
+            &x_weighted,
+            &y_weighted,
+            lambda,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).ok_or_else(conversion_error)?,
+            false,
+        )?;
+
+        for (coefficient, &std) in coefficients.iter_mut().zip(&x_std) {
+            *coefficient /= TX::from_f64(std).ok_or_else(conversion_error)?;
+        }
+
+        let intercept = if parameters.fit_intercept {
+            let mut value = y_mean[0];
+            for (j, &mean) in x_mean.iter().enumerate() {
+                value -= coefficients[j].to_f64().ok_or_else(conversion_error)? * mean;
+            }
+            TX::from_f64(value).ok_or_else(conversion_error)?
+        } else {
+            TX::zero()
+        };
+        if coefficients.iter().any(|value| !value.is_finite()) || !intercept.is_finite() {
+            return Err(Failed::fit("The weighted solution is not finite"));
+        }
+
+        Ok(Lasso {
+            coefficients: Some(X::from_column(&coefficients)),
+            intercept: Some(intercept),
+            _phantom_ty: PhantomData,
+            _phantom_y: PhantomData,
+        })
+    }
+
     fn fit_eager_coefficients(
         x: &X,
         y: &Vec<TX>,
@@ -363,57 +460,37 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         l1_reg: TX,
     ) -> Result<(X, Option<TX>), Failed> {
         let (_, p) = x.shape();
-        let (w, b) = if parameters.normalize {
-            let (scaled_x, col_mean, col_std) = Self::rescale_x(x)?;
-
-            let mut optimizer = InteriorPointOptimizer::new(&scaled_x, p);
-
-            let mut w = optimizer.optimize(
-                &scaled_x,
-                y,
-                l1_reg,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                parameters.fit_intercept,
-            )?;
-
-            for (j, col_std_j) in col_std.iter().enumerate().take(p) {
-                w[j] /= *col_std_j;
-            }
-
-            let b = if parameters.fit_intercept {
-                let mut xw_mean = TX::zero();
-                for (i, col_mean_i) in col_mean.iter().enumerate().take(p) {
-                    xw_mean += w[i] * *col_mean_i;
-                }
-
-                Some(TX::from_f64(y.mean_by()).unwrap() - xw_mean)
-            } else {
-                None
-            };
-            (X::from_column(&w), b)
+        let y_mean = if parameters.fit_intercept {
+            TX::from_f64(y.mean_by()).unwrap()
         } else {
-            let mut optimizer = InteriorPointOptimizer::new(x, p);
-
-            let w = optimizer.optimize(
-                x,
-                y,
-                l1_reg,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                parameters.fit_intercept,
-            )?;
-
-            (
-                X::from_column(&w),
-                if parameters.fit_intercept {
-                    Some(TX::from_f64(y.mean_by()).unwrap())
-                } else {
-                    None
-                },
-            )
+            TX::zero()
         };
-        Ok((w, b))
+        let y_centered: Vec<TX> = y.iter().map(|&value| value - y_mean).collect();
+        let (prepared_x, col_mean, col_std) = Self::prepare_x(x, parameters)?;
+        let mut optimizer = InteriorPointOptimizer::new(&prepared_x, p);
+        let mut coefficients = optimizer.optimize(
+            &prepared_x,
+            &y_centered,
+            l1_reg,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).unwrap(),
+            false,
+        )?;
+
+        for (coefficient, &std) in coefficients.iter_mut().zip(&col_std) {
+            *coefficient /= std;
+        }
+        let intercept = if parameters.fit_intercept {
+            let xw_mean: TX = coefficients
+                .iter()
+                .zip(&col_mean)
+                .map(|(&coefficient, &mean)| coefficient * mean)
+                .sum();
+            y_mean - xw_mean
+        } else {
+            TX::zero()
+        };
+        Ok((X::from_column(&coefficients), Some(intercept)))
     }
 
     #[cfg(feature = "lazy-normalization")]
@@ -424,61 +501,48 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         l1_reg: TX,
     ) -> Result<(X, Option<TX>), Failed> {
         let (_, p) = x.shape();
-        let (w, b) = if parameters.normalize {
-            let scaled_x = {
-                let (col_mean, col_std) = Self::normalization_stats(x)?;
-                LazyDesign::new(x, Some(col_mean), Some(col_std))
-            };
-            let (col_mean, col_std) = (scaled_x.centers(), scaled_x.scales());
-
-            let mut optimizer = InteriorPointOptimizer::new_lazy(&scaled_x);
-
-            let mut w = optimizer.optimize_lazy(
-                &scaled_x,
-                y,
-                l1_reg,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                parameters.fit_intercept,
-            )?;
-
-            for (j, col_std_j) in col_std.iter().enumerate().take(p) {
-                w[j] /= *col_std_j;
-            }
-
-            let b = if parameters.fit_intercept {
-                let mut xw_mean = TX::zero();
-                for (i, col_mean_i) in col_mean.iter().enumerate().take(p) {
-                    xw_mean += w[i] * *col_mean_i;
-                }
-
-                Some(TX::from_f64(y.mean_by()).unwrap() - xw_mean)
-            } else {
-                None
-            };
-            (X::from_column(&w), b)
+        let y_mean = if parameters.fit_intercept {
+            TX::from_f64(y.mean_by()).unwrap()
         } else {
-            let mut optimizer = InteriorPointOptimizer::new(x, p);
-
-            let w = optimizer.optimize(
-                x,
-                y,
-                l1_reg,
-                parameters.max_iter,
-                TX::from_f64(parameters.tol).unwrap(),
-                parameters.fit_intercept,
-            )?;
-
-            (
-                X::from_column(&w),
-                if parameters.fit_intercept {
-                    Some(TX::from_f64(y.mean_by()).unwrap())
-                } else {
-                    None
-                },
-            )
+            TX::zero()
         };
-        Ok((w, b))
+        let y_centered: Vec<TX> = y.iter().map(|&value| value - y_mean).collect();
+        let (centers, scales) = if parameters.normalize {
+            Self::normalization_stats_with_center(x, parameters.fit_intercept)?
+        } else if parameters.fit_intercept {
+            let centers: Vec<TX> = x
+                .mean_by(0)
+                .iter()
+                .map(|&value| TX::from_f64(value).unwrap())
+                .collect();
+            (centers, vec![TX::one(); p])
+        } else {
+            (vec![TX::zero(); p], vec![TX::one(); p])
+        };
+        let design = LazyDesign::new(x, Some(centers.clone()), Some(scales.clone()));
+        let mut optimizer = InteriorPointOptimizer::new_lazy(&design);
+        let mut coefficients = optimizer.optimize_lazy(
+            &design,
+            &y_centered,
+            l1_reg,
+            parameters.max_iter,
+            TX::from_f64(parameters.tol).unwrap(),
+            false,
+        )?;
+        for (coefficient, &scale) in coefficients.iter_mut().zip(&scales) {
+            *coefficient /= scale;
+        }
+        let intercept = if parameters.fit_intercept {
+            let xw_mean: TX = coefficients
+                .iter()
+                .zip(&centers)
+                .map(|(&coefficient, &mean)| coefficient * mean)
+                .sum();
+            y_mean - xw_mean
+        } else {
+            TX::zero()
+        };
+        Ok((X::from_column(&coefficients), Some(intercept)))
     }
 
     /// Predict target values from `x`
@@ -511,16 +575,19 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         self.intercept.as_ref().unwrap()
     }
 
-    fn normalization_stats(x: &X) -> Result<(Vec<TX>, Vec<TX>), Failed> {
-        let col_mean: Vec<TX> = x
-            .mean_by(0)
-            .iter()
-            .map(|&v| TX::from_f64(v).unwrap())
-            .collect();
+    fn normalization_stats_with_center(x: &X, center: bool) -> Result<(Vec<TX>, Vec<TX>), Failed> {
+        let col_mean: Vec<TX> = if center {
+            x.mean_by(0)
+                .iter()
+                .map(|&v| TX::from_f64(v).unwrap())
+                .collect()
+        } else {
+            vec![TX::zero(); x.shape().1]
+        };
         let col_std: Vec<TX> = x
             .std_dev(0)
             .iter()
-            .map(|&v| TX::from_f64(v).unwrap())
+            .map(|&std| TX::from_f64(std).unwrap())
             .collect();
 
         for (i, col_std_i) in col_std.iter().enumerate() {
@@ -532,8 +599,30 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
         Ok((col_mean, col_std))
     }
 
-    fn rescale_x(x: &X) -> Result<(X, Vec<TX>, Vec<TX>), Failed> {
-        let (col_mean, col_std) = Self::normalization_stats(x)?;
+    fn prepare_x(x: &X, parameters: &LassoParameters) -> Result<(X, Vec<TX>, Vec<TX>), Failed> {
+        if parameters.normalize {
+            return Self::rescale_x_with_center(x, parameters.fit_intercept);
+        }
+        if parameters.fit_intercept {
+            let col_mean: Vec<TX> = x
+                .mean_by(0)
+                .iter()
+                .map(|&value| TX::from_f64(value).unwrap())
+                .collect();
+            let col_std = vec![TX::one(); x.shape().1];
+            let mut centered = x.clone();
+            centered.scale_mut(&col_mean, &col_std, 0);
+            return Ok((centered, col_mean, col_std));
+        }
+        Ok((
+            x.clone(),
+            vec![TX::zero(); x.shape().1],
+            vec![TX::one(); x.shape().1],
+        ))
+    }
+
+    fn rescale_x_with_center(x: &X, center: bool) -> Result<(X, Vec<TX>, Vec<TX>), Failed> {
+        let (col_mean, col_std) = Self::normalization_stats_with_center(x, center)?;
         let mut scaled_x = x.clone();
         scaled_x.scale_mut(&col_mean, &col_std, 0);
         Ok((scaled_x, col_mean, col_std))
@@ -565,19 +654,35 @@ mod tests {
                         .with_normalize(normalize)
                         .with_fit_intercept(fit_intercept);
                     let (eager, centers, scales) = if normalize {
-                        Lasso::<T, T, X, Vec<T>>::rescale_x(&x).unwrap()
+                        Lasso::<T, T, X, Vec<T>>::rescale_x_with_center(&x, fit_intercept).unwrap()
+                    } else if fit_intercept {
+                        let centers: Vec<T> = x
+                            .mean_by(0)
+                            .iter()
+                            .map(|&value| T::from_f64(value).unwrap())
+                            .collect();
+                        let scales = vec![T::one(); 2];
+                        let mut centered = x.clone();
+                        centered.scale_mut(&centers, &scales, 0);
+                        (centered, centers, scales)
                     } else {
                         (x.clone(), vec![T::zero(); 2], vec![T::one(); 2])
                     };
+                    let y_mean = if fit_intercept {
+                        T::from_f64(y.mean_by()).unwrap()
+                    } else {
+                        T::zero()
+                    };
+                    let y_centered: Vec<T> = y.iter().map(|&value| value - y_mean).collect();
                     let mut optimizer = InteriorPointOptimizer::new(&eager, 2);
                     let mut expected = optimizer
                         .optimize(
                             &eager,
-                            &y,
+                            &y_centered,
                             T::from_f64(0.03 * 8.0).unwrap(),
                             parameters.max_iter,
                             T::from_f64(parameters.tol).unwrap(),
-                            fit_intercept,
+                            false,
                         )
                         .unwrap();
                     for (w, scale) in expected.iter_mut().zip(scales) {
@@ -600,7 +705,12 @@ mod tests {
                             assert!((actual - expected).abs().to_f64().unwrap() < 10.0 * tolerance);
                         }
                     } else {
-                        assert!(model.intercept.is_none());
+                        assert_eq!(*model.intercept(), T::zero());
+                        let prediction = model.predict(&x).unwrap();
+                        for (i, &actual) in prediction.iter().enumerate() {
+                            let expected = (0..2).map(|j| *x.get((i, j)) * expected[j]).sum::<T>();
+                            assert!((actual - expected).abs().to_f64().unwrap() < 10.0 * tolerance);
+                        }
                     }
                     assert!(
                         x.iterator(0)
@@ -839,7 +949,8 @@ mod tests {
             0.,
         ];
         assert!(mean_absolute_error(&w, &expected_w) < 1e-6);
-        assert_eq!(fit_result.intercept, None);
+        assert_eq!(fit_result.intercept, Some(0.0));
+        assert!(fit_result.predict(&x).is_ok());
     }
 
     #[cfg_attr(
@@ -870,5 +981,123 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[test]
+    fn fit_with_weights_matches_repeated_rows() {
+        let x = crate::linear::sample_weight::test_data::x();
+        let y = crate::linear::sample_weight::test_data::Y.to_vec();
+        let counts = crate::linear::sample_weight::test_data::COUNTS;
+        let weights = crate::linear::sample_weight::test_data::as_weights(&counts);
+        let (repeated_x, repeated_y) =
+            crate::linear::sample_weight::test_data::repeat_rows(&counts);
+
+        for normalize in [false, true] {
+            for fit_intercept in [false, true] {
+                let parameters = LassoParameters::default()
+                    .with_alpha(0.03)
+                    .with_normalize(normalize)
+                    .with_fit_intercept(fit_intercept);
+                let weighted =
+                    Lasso::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+                let repeated = Lasso::fit(&repeated_x, &repeated_y, parameters).unwrap();
+                crate::linear::sample_weight::test_data::assert_close(
+                    weighted.coefficients().iterator(0).copied(),
+                    &repeated
+                        .coefficients()
+                        .iterator(0)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    1e-8,
+                );
+                match (weighted.intercept, repeated.intercept) {
+                    (Some(weighted), Some(repeated)) => {
+                        assert!((weighted - repeated).abs() < 1e-8);
+                    }
+                    (None, None) => {}
+                    _ => panic!("weighted and repeated fits must agree on intercept settings"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unit_weights_match_fit() {
+        let x = crate::linear::sample_weight::test_data::x();
+        let y = crate::linear::sample_weight::test_data::Y.to_vec();
+        let weights = [1.0; 8];
+        for normalize in [false, true] {
+            for fit_intercept in [false, true] {
+                let parameters = LassoParameters::default()
+                    .with_alpha(0.03)
+                    .with_normalize(normalize)
+                    .with_fit_intercept(fit_intercept);
+                let weighted =
+                    Lasso::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+                let unweighted = Lasso::fit(&x, &y, parameters).unwrap();
+                assert!(weighted.predict(&x).is_ok());
+                assert!(unweighted.predict(&x).is_ok());
+                crate::linear::sample_weight::test_data::assert_close(
+                    weighted.coefficients().iterator(0).copied(),
+                    &unweighted
+                        .coefficients()
+                        .iterator(0)
+                        .copied()
+                        .collect::<Vec<_>>(),
+                    1e-10,
+                );
+                match (weighted.intercept, unweighted.intercept) {
+                    (Some(weighted), Some(unweighted)) => {
+                        assert!((weighted - unweighted).abs() < 1e-10);
+                    }
+                    (None, None) => {}
+                    _ => panic!("weighted and unweighted fits must agree on intercept settings"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fit_with_weights_ignores_zero_weight_non_finite_row() {
+        let mut values = crate::linear::sample_weight::test_data::X;
+        values[4][1] = f64::NAN;
+        let x = DenseMatrix::from_iterator(values.iter().flatten().copied(), 8, 3, 0);
+        let mut y = crate::linear::sample_weight::test_data::Y.to_vec();
+        y[4] = f64::NAN;
+        let mut weights = crate::linear::sample_weight::test_data::WEIGHTS;
+        weights[4] = 0.0;
+
+        let kept: Vec<usize> = (0..8).filter(|&i| i != 4).collect();
+        let x_kept = DenseMatrix::from_iterator(
+            kept.iter()
+                .flat_map(|&i| crate::linear::sample_weight::test_data::X[i]),
+            kept.len(),
+            3,
+            0,
+        );
+        let y_kept: Vec<f64> = kept
+            .iter()
+            .map(|&i| crate::linear::sample_weight::test_data::Y[i])
+            .collect();
+        let weights_kept: Vec<f64> = kept.iter().map(|&i| weights[i]).collect();
+
+        for normalize in [false, true] {
+            let parameters = LassoParameters::default()
+                .with_alpha(0.03)
+                .with_normalize(normalize);
+            let weighted = Lasso::fit_with_weights(&x, &y, &weights, parameters.clone()).unwrap();
+            let kept_model =
+                Lasso::fit_with_weights(&x_kept, &y_kept, &weights_kept, parameters).unwrap();
+            crate::linear::sample_weight::test_data::assert_close(
+                weighted.coefficients().iterator(0).copied(),
+                &kept_model
+                    .coefficients()
+                    .iterator(0)
+                    .copied()
+                    .collect::<Vec<_>>(),
+                1e-10,
+            );
+            assert!((weighted.intercept() - kept_model.intercept()).abs() < 1e-10);
+        }
     }
 }

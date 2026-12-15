@@ -25,7 +25,7 @@ impl<T: Debug + Display + Copy + Sized> Array<T, usize> for &[T] {
     }
 
     fn is_empty(&self) -> bool {
-        self.len() > 0
+        self.len() == 0
     }
 
     fn iterator<'b>(&'b self, axis: u8) -> Box<dyn Iterator<Item = &'b T> + 'b> {
@@ -44,7 +44,7 @@ impl<T: Debug + Display + Copy + Sized> Array<T, usize> for Vec<T> {
     }
 
     fn is_empty(&self) -> bool {
-        self.len() > 0
+        self.len() == 0
     }
 
     fn iterator<'b>(&'b self, axis: u8) -> Box<dyn Iterator<Item = &'b T> + 'b> {
@@ -129,7 +129,7 @@ impl<T: Debug + Display + Copy + Sized> Array<T, usize> for VecMutView<'_, T> {
     }
 
     fn is_empty(&self) -> bool {
-        self.ptr.len() > 0
+        self.ptr.len() == 0
     }
 
     fn iterator<'b>(&'b self, axis: u8) -> Box<dyn Iterator<Item = &'b T> + 'b> {
@@ -168,7 +168,7 @@ impl<T: Debug + Display + Copy + Sized> Array<T, usize> for VecView<'_, T> {
     }
 
     fn is_empty(&self) -> bool {
-        self.ptr.len() > 0
+        self.ptr.len() == 0
     }
 
     fn iterator<'b>(&'b self, axis: u8) -> Box<dyn Iterator<Item = &'b T> + 'b> {
@@ -230,8 +230,30 @@ mod tests {
 
     #[test]
     fn test_is_empty() {
-        assert!(vec![1; 0].is_empty());
-        assert!(!vec![1, 2, 3].is_empty());
+        // `Vec` and slices have their own `is_empty`, so call the trait method
+        // like generic code does.
+        fn is_empty<A: Array<i32, usize>>(a: &A) -> bool {
+            a.is_empty()
+        }
+
+        let empty: Vec<i32> = vec![];
+        let one = vec![1];
+        let x = vec![1, 2, 3];
+        assert!(is_empty(&empty));
+        assert!(!is_empty(&one));
+        assert!(!is_empty(&x));
+        assert!(is_empty(&empty.as_slice()));
+        assert!(!is_empty(&one.as_slice()));
+        assert!(!is_empty(&x.as_slice()));
+
+        assert!(x.slice(0..0).is_empty());
+        assert!(!x.slice(1..2).is_empty());
+        assert!(!x.slice(0..3).is_empty());
+
+        let mut y = vec![1, 2, 3];
+        assert!(y.slice_mut(0..0).is_empty());
+        assert!(!y.slice_mut(2..3).is_empty());
+        assert!(!y.slice_mut(0..3).is_empty());
     }
 
     #[test]
@@ -360,7 +382,7 @@ mod tests {
 
     #[test]
     fn test_display() {
-        let mut x = vec![1, 2, 3, 4];
+        let mut x = [1, 2, 3, 4];
 
         let view = VecView { ptr: &x[1..3] };
         assert_eq!("[2, 3]", format!("{view}"));
@@ -399,7 +421,7 @@ mod tests {
 
     #[test]
     fn test_display_concrete_views() {
-        let mut y = vec![1.0f64, 2.5];
+        let mut y = [1.0f64, 2.5];
         assert_eq!("[]", format!("{}", VecView { ptr: &y[..0] }));
         assert_eq!("[1.0]", format!("{}", VecView { ptr: &y[..1] }));
         assert_eq!("[1.00, 2.50]", format!("{:.2}", VecView { ptr: &y[..] }));

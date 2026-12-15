@@ -81,6 +81,20 @@ When touching feature-gated code, run at least `cargo build --all-features` and 
   - Full test suite on relevant targets
 - A PR requires sign-off from at least one other developer before merging.
 
+## Toward a stable API
+
+smartcore moves toward a stable API. When a change touches a public item, choose the option that keeps existing user code working.
+
+- **Prefer additive changes.** Add a method, a setter or a new type before you change or remove one.
+- **Name the effect in `CHANGELOG.md`.** Say if the change adds an item, changes a result (fitted values for a fixed seed, defaults, tie-breaks), or breaks code. Give old and new behaviour, and a `Migration:` line for a break.
+- **Watch the quiet breaks.** These break users but not the compiler:
+  - A new public field on an existing parameter struct (struct literals stop compiling).
+  - A change to the serialized layout of a fitted model (old models stop loading).
+  - A change to error text that users match.
+- **Make new public items easy to extend.** Use `#[non_exhaustive]` and `with_*` setters on new parameter structs. Give new serialized fields a serde default.
+- **Group the breaks.** When a break is needed, put it in the next minor release with the other breaks, and say why it cannot wait.
+- **Keep the README current.** At each release, update the install snippet and the "Breaking changes" section to the new minor version.
+
 ## Code structure
 
 High-level layout:

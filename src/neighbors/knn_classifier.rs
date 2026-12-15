@@ -485,7 +485,7 @@ mod tests {
             // Each probability must be in [0, 1]
             for &prob in p {
                 assert!(
-                    prob >= 0.0 && prob <= 1.0,
+                    (0.0..=1.0).contains(&prob),
                     "Sample {}: probability {} out of range",
                     i,
                     prob

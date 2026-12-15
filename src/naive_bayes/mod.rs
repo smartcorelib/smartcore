@@ -131,11 +131,116 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: NBDistribution<TX,
     }
 }
 
-impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: NBDistribution<TX, TY> + fmt::Display>
-    fmt::Display for BaseNaiveBayes<TX, TY, X, Y, D>
+/// Formats a `Display` value through `Debug` so it can be nested inside `Formatter::debug_struct`.
+pub(crate) struct DisplayAsDebug<'a, T: fmt::Display>(pub(crate) &'a T);
+
+impl<T: fmt::Display> fmt::Debug for DisplayAsDebug<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.0, f)
+    }
+}
+
+/// Formats a short `Debug` value on a single line even when the outer formatter uses `{:#}`.
+pub(crate) struct InlineDebug<'a, T: fmt::Debug>(pub(crate) &'a T);
+
+impl<T: fmt::Debug> fmt::Debug for InlineDebug<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.0)
+    }
+}
+
+/// Renders an unquoted `None` token inside `Formatter::debug_struct`.
+pub(crate) struct NoneToken;
+
+impl fmt::Debug for NoneToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("None")
+    }
+}
+
+/// Renders the length of a feature-indexed 1D vector in O(1) space.
+pub(crate) struct Shape1D(pub(crate) usize);
+
+impl fmt::Debug for Shape1D {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{}]", self.0)
+    }
+}
+
+/// Renders the `[rows x cols]` shape of a 2D parameter array in O(1) space.
+pub(crate) struct Shape2D(usize, usize);
+
+impl Shape2D {
+    pub(crate) fn from_rows<T>(rows: &[Vec<T>]) -> Self {
+        Self(rows.len(), rows.first().map_or(0, Vec::len))
+    }
+}
+
+impl fmt::Debug for Shape2D {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{} x {}]", self.0, self.1)
+    }
+}
+
+/// Renders the shape of a ragged 3D `[features][classes][categories]` array in O(1) space.
+pub(crate) struct Shape3DRagged {
+    d0: usize,
+    d1: usize,
+    min_d2: usize,
+    max_d2: usize,
+}
+
+impl Shape3DRagged {
+    pub(crate) fn from_nested<T>(outer: &[Vec<Vec<T>>]) -> Self {
+        let d0 = outer.len();
+        let d1 = outer.first().map_or(0, Vec::len);
+        let mut min_d2 = usize::MAX;
+        let mut max_d2 = 0;
+        let mut found = false;
+        for plane in outer {
+            for row in plane {
+                found = true;
+                min_d2 = min_d2.min(row.len());
+                max_d2 = max_d2.max(row.len());
+            }
+        }
+        if !found {
+            min_d2 = 0;
+        }
+        Self {
+            d0,
+            d1,
+            min_d2,
+            max_d2,
+        }
+    }
+}
+
+impl fmt::Debug for Shape3DRagged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.min_d2 == self.max_d2 {
+            write!(f, "[{} x {} x {}]", self.d0, self.d1, self.min_d2)
+        } else {
+            write!(
+                f,
+                "[{} x {} x {}..={}]",
+                self.d0, self.d1, self.min_d2, self.max_d2
+            )
+        }
+    }
+}
+
+/// Delegates formatting to the inner Naive Bayes distribution summary.
+impl<TX, TY, X, Y, D> fmt::Display for BaseNaiveBayes<TX, TY, X, Y, D>
+where
+    TX: Number,
+    TY: Number,
+    X: Array2<TX>,
+    Y: Array1<TY>,
+    D: NBDistribution<TX, TY> + fmt::Display,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.distribution)
+        fmt::Display::fmt(&self.distribution, f)
     }
 }
 

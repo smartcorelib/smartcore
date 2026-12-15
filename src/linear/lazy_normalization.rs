@@ -44,14 +44,6 @@ impl<'a, T: FloatNumber, X: Array2<T>> LazyDesign<'a, T, X> {
         (n + if self.augmentation.is_some() { p } else { 0 }, p)
     }
 
-    pub(super) fn centers(&self) -> &[T] {
-        self.normalized.normalization().centers().unwrap()
-    }
-
-    pub(super) fn scales(&self) -> &[T] {
-        self.normalized.normalization().scales().unwrap()
-    }
-
     pub(super) fn gamma(&self) -> T {
         self.augmentation.map_or(T::one(), |(gamma, _)| gamma)
     }

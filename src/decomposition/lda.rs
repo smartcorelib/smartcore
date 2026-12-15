@@ -477,14 +477,14 @@ mod tests {
         // A nearest centroid rule on the single axis separates the two classes perfectly.
         let mean0 = (0..4).map(|i| *projected.get((i, 0))).sum::<f64>() / 4.0;
         let mean1 = (4..8).map(|i| *projected.get((i, 0))).sum::<f64>() / 4.0;
-        for i in 0..8 {
+        for (i, label) in y.iter().enumerate() {
             let v = *projected.get((i, 0));
             let predicted = if (v - mean0).abs() <= (v - mean1).abs() {
                 0
             } else {
                 1
             };
-            assert_eq!(predicted, y[i]);
+            assert_eq!(predicted, *label);
         }
     }
 

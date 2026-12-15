@@ -128,7 +128,7 @@ pub mod optimization;
 /// Preprocessing utilities
 pub mod preprocessing;
 /// Reading in data from serialized formats
-#[cfg(feature = "serde")]
+#[cfg(all(feature = "serde", feature = "std"))]
 pub mod readers;
 /// Support Vector Machines
 pub mod svm;

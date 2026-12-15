@@ -37,7 +37,9 @@ use num_traits::Unsigned;
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
-use crate::naive_bayes::{BaseNaiveBayes, NBDistribution};
+use crate::naive_bayes::{
+    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape1D, Shape3DRagged,
+};
 use crate::numbers::basenum::Number;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -65,15 +67,21 @@ struct CategoricalNBDistribution<T: Number + Unsigned> {
 
 impl<T: Number + Unsigned> fmt::Display for CategoricalNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "CategoricalNBDistribution {{")?;
-        writeln!(f, "    class_labels: {:?},", self.class_labels)?;
-        writeln!(f, "    class_count: {:?},", self.class_count)?;
-        writeln!(f, "    class_priors: {:?},", self.class_priors)?;
-        writeln!(f, "    coefficients: {:?},", self.coefficients)?;
-        writeln!(f, "    n_features: {:?},", self.n_features)?;
-        writeln!(f, "    n_categories: {:?},", self.n_categories)?;
-        writeln!(f, "    category_count: {:?},", self.category_count)?;
-        write!(f, "}}")
+        f.debug_struct("CategoricalNBDistribution")
+            .field("class_labels", &InlineDebug(&self.class_labels))
+            .field("class_count", &InlineDebug(&self.class_count))
+            .field("class_priors", &InlineDebug(&self.class_priors))
+            .field("n_features", &self.n_features)
+            .field("n_categories", &Shape1D(self.n_categories.len()))
+            .field(
+                "coefficients",
+                &Shape3DRagged::from_nested(&self.coefficients),
+            )
+            .field(
+                "category_count",
+                &Shape3DRagged::from_nested(&self.category_count),
+            )
+            .finish()
     }
 }
 
@@ -145,13 +153,18 @@ impl<T: Number + Unsigned> NBDistribution<T, T> for CategoricalNBDistribution<T>
     }
 }
 
+/// Formats a compact, class-bounded summary of the model (class labels, counts,
+/// priors, `n_features`, and parameter array shapes) without a trailing newline.
+/// Supports `{:#}` for indented multi-line output; use `Debug` (`{:?}` / `{:#?}`)
+/// to inspect full parameter arrays.
 impl<T: Number + Unsigned, X: Array2<T>, Y: Array1<T>> fmt::Display for CategoricalNB<T, X, Y> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "CategoricalNB:")?;
+        let mut s = f.debug_struct("CategoricalNB");
         match self.inner.as_ref() {
-            Some(inner) => write!(f, "inner: {inner}"),
-            None => write!(f, "inner: None"),
-        }
+            Some(inner) => s.field("inner", &DisplayAsDebug(inner)),
+            None => s.field("inner", &NoneToken),
+        };
+        s.finish()
     }
 }
 
@@ -567,7 +580,7 @@ mod tests {
         let y_hat = cnb.predict(&x).unwrap();
         assert_eq!(y_hat, vec![0, 0, 1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1]);
 
-        println!("{}", &cnb);
+        println!("{}", cnb);
     }
 
     #[cfg_attr(
@@ -627,27 +640,40 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn display_shows_distribution_fields() {
+    fn display_shows_distribution_summary() {
         let x = DenseMatrix::from_2d_array(&[&[0, 1], &[1, 0], &[0, 0], &[1, 1]]).unwrap();
         let y: Vec<u32> = vec![0, 1, 0, 1];
         let cnb = CategoricalNB::fit(&x, &y, Default::default()).unwrap();
 
-        let display = cnb.to_string();
-        assert!(display.starts_with("CategoricalNB:"));
-        for field in [
-            "class_labels",
-            "class_count",
-            "class_priors",
-            "coefficients",
-            "n_features",
-            "n_categories",
-            "category_count",
-        ] {
-            assert!(display.contains(field), "missing {field} in {display}");
-        }
-        assert!(!display.to_lowercase().contains("phantom"));
+        assert_eq!(
+            cnb.to_string(),
+            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, n_categories: [2], coefficients: [2 x 2 x 2], category_count: [2 x 2 x 2] } }"
+        );
+        assert_eq!(
+            format!("{cnb:#}"),
+            concat!(
+                "CategoricalNB {\n",
+                "    inner: CategoricalNBDistribution {\n",
+                "        class_labels: [0, 1],\n",
+                "        class_count: [2, 2],\n",
+                "        class_priors: [0.5, 0.5],\n",
+                "        n_features: 2,\n",
+                "        n_categories: [2],\n",
+                "        coefficients: [2 x 2 x 2],\n",
+                "        category_count: [2 x 2 x 2],\n",
+                "    },\n",
+                "}"
+            )
+        );
+
+        let x_ragged = DenseMatrix::from_2d_array(&[&[0, 2], &[1, 0], &[0, 1], &[1, 3]]).unwrap();
+        let cnb_ragged = CategoricalNB::fit(&x_ragged, &y, Default::default()).unwrap();
+        assert_eq!(
+            cnb_ragged.to_string(),
+            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, n_categories: [2], coefficients: [2 x 2 x 2..=4], category_count: [2 x 2 x 2..=4] } }"
+        );
 
         let unfitted: CategoricalNB<u32, DenseMatrix<u32>, Vec<u32>> = CategoricalNB::new();
-        assert_eq!(unfitted.to_string(), "CategoricalNB:\ninner: None");
+        assert_eq!(unfitted.to_string(), "CategoricalNB { inner: None }");
     }
 }

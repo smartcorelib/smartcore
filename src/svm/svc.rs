@@ -743,7 +743,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
     }
 
     fn optimize(mut self) -> (Vec<Vec<TX>>, Vec<TX>, TX) {
-        let (n, _) = self.x.shape();
+        let (n, m) = self.x.shape();
 
         let mut cache: Cache<TX, TY, X, Y> = Cache::new();
 
@@ -756,7 +756,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         for _ in 0..self.parameters.epoch {
             for i in self.permutate(n) {
                 x.clear();
-                x.extend(self.x.get_row(i).iterator(0).take(n).copied());
+                x.extend(self.x.get_row(i).iterator(0).take(m).copied());
                 let y = if *self.y.get(i) == self.classes.1 {
                     1
                 } else {
@@ -789,7 +789,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
     }
 
     fn initialize(&mut self, cache: &mut Cache<TX, TY, X, Y>) {
-        let (n, _) = self.x.shape();
+        let (n, m) = self.x.shape();
         let few = 5;
         let mut cp = 0;
         let mut cn = 0;
@@ -797,7 +797,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         let mut x = Vec::with_capacity(n);
         for i in self.permutate(n) {
             x.clear();
-            x.extend(self.x.get_row(i).iterator(0).take(n).copied());
+            x.extend(self.x.get_row(i).iterator(0).take(m).copied());
             let y = if *self.y.get(i) == self.classes.1 {
                 1
             } else {
@@ -1493,5 +1493,56 @@ mod tests {
         assert!(dec_fn.is_err());
         let msg = "'fit' should be called before calling 'decision_function'";
         assert_eq!(dec_fn.err(), Some(Failed::predict(msg)));
+    }
+
+    /// A training row keeps every feature, even when there are more features
+    /// than rows: the support vectors used to be cut to the row count, and
+    /// predicting on a full-width row then panicked with "Can't take dot
+    /// product. Arrays have different shapes" (issue #575).
+    #[test]
+    fn svc_predicts_with_more_features_than_rows() {
+        let (n, m) = (8usize, 16usize);
+        let mut data = vec![0.0_f64; n * m];
+        let y: Vec<i32> = (0..n).map(|i| if i % 2 == 0 { -1 } else { 1 }).collect();
+        for r in 0..n {
+            data[r * m + 12] = y[r] as f64;
+        }
+        let x = DenseMatrix::new(n, m, data, false).unwrap();
+        let parameters = SVCParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_c(100.0)
+            .with_epoch(10);
+        let model = SVC::fit(&x, &y, &parameters).unwrap();
+
+        let q = DenseMatrix::new(1, m, vec![1.0_f64; m], false).unwrap();
+        let y_hat = model.predict(&q).expect("predict on a 1 x 16 row");
+        assert_eq!(y_hat.len(), 1);
+    }
+
+    /// With 8 rows and 16 features the informative feature is column 12.
+    /// Cutting each row to its first 8 values drops it, and the classes stop
+    /// being separable.
+    #[test]
+    fn svc_uses_features_past_the_row_count() {
+        let (n, m) = (8usize, 16usize);
+        let mut data = vec![0.0_f64; n * m];
+        let y: Vec<i32> = (0..n).map(|i| if i % 2 == 0 { -1 } else { 1 }).collect();
+        for r in 0..n {
+            data[r * m + 12] = y[r] as f64 * 2.0;
+        }
+        let x = DenseMatrix::new(n, m, data, false).unwrap();
+        let parameters = SVCParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_c(100.0)
+            .with_epoch(10);
+        let model = SVC::fit(&x, &y, &parameters).unwrap();
+
+        let y_hat: Vec<i32> = model
+            .predict(&x)
+            .unwrap()
+            .iter()
+            .map(|e| e.to_i32().unwrap())
+            .collect();
+        assert_eq!(y_hat, y, "feature 12 was dropped from the support vectors");
     }
 }

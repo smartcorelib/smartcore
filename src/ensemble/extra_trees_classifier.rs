@@ -77,7 +77,7 @@ use std::marker::PhantomData;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Predictor, SupervisedEstimator};
+use crate::api::{Predictor, SupervisedEstimator, validate_sample_weights};
 use crate::ensemble::base_forest::{
     BaseForest, BaseForestParameters, predict_class, predict_class_oob, predict_proba,
 };
@@ -88,7 +88,7 @@ use crate::linalg::basic::matrix::DenseMatrix;
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 
-use crate::tree::base_tree::{Splitter, validate_sample_weights};
+use crate::tree::base_tree::Splitter;
 use crate::tree::criterion::{
     ClassificationErrorCriterion, ClassificationOutput, EntropyCriterion, GiniCriterion,
 };
@@ -818,6 +818,12 @@ mod tests {
                 ExtraTreesClassifier::fit_with_weights(&x, &y, &weights, parameters.clone());
             assert!(result.is_err(), "weights: {weights:?}");
         }
+        // each weight is finite, but the sum is not
+        let result = ExtraTreesClassifier::fit_with_weights(&x, &y, &[1e308; 20], parameters);
+        assert_eq!(
+            result.err(),
+            Some(Failed::fit("Sum of sample weights must be finite"))
+        );
     }
 
     #[cfg_attr(

@@ -161,9 +161,7 @@ impl<'a, T: Debug + Display + Copy + Sized> DenseMatrixView<'a, T> {
         vcols: Range<usize>,
     ) -> Result<Self, Failed> {
         if !m.is_valid_view(m.shape().0, m.shape().1, &vrows, &vcols) {
-            Err(Failed::input(
-                "The specified view is outside of the matrix range",
-            ))
+            Err(m.view_error(&vrows, &vcols))
         } else {
             let (start, end, stride) =
                 m.stride_range(m.shape().0, m.shape().1, &vrows, &vcols, m.column_major);
@@ -213,9 +211,7 @@ impl<'a, T: Debug + Display + Copy + Sized> DenseMatrixMutView<'a, T> {
         vcols: Range<usize>,
     ) -> Result<Self, Failed> {
         if !m.is_valid_view(m.shape().0, m.shape().1, &vrows, &vcols) {
-            Err(Failed::input(
-                "The specified view is outside of the matrix range",
-            ))
+            Err(m.view_error(&vrows, &vcols))
         } else {
             let (start, end, stride) =
                 m.stride_range(m.shape().0, m.shape().1, &vrows, &vcols, m.column_major);
@@ -354,6 +350,17 @@ impl<T: Debug + Display + Copy + Sized> DenseMatrix<T> {
             && vcols.end <= n_cols
     }
 
+    /// The error for a view that is not valid. It gives the requested ranges and the shape of the matrix.
+    ///
+    /// The text gives the columns first, as the error of [`DenseMatrix::new`] does. The arguments
+    /// are in the usual order, rows first.
+    fn view_error(&self, vrows: &Range<usize>, vcols: &Range<usize>) -> Failed {
+        Failed::input(&format!(
+            "The specified view: (cols: {vcols:?}, rows: {vrows:?}) is outside of the matrix range: (cols: {}, rows: {})",
+            self.ncols, self.nrows
+        ))
+    }
+
     /// Compute the range of the requested view: start, end, size of the slice.
     fn stride_range(
         &self,
@@ -471,6 +478,10 @@ impl<T: Number + RealNumber + RelativeEq> RelativeEq for DenseMatrix<T>
 where
     T::Epsilon: Copy,
 {
+    fn default_relative_epsilon() -> T::Epsilon {
+        T::default_relative_epsilon()
+    }
+
     fn default_max_relative() -> T::Epsilon {
         T::default_max_relative()
     }
@@ -804,6 +815,39 @@ mod tests {
     }
 
     #[test]
+    fn test_shape_errors_give_the_sizes() {
+        let err = DenseMatrix::new(2, 3, vec![1.; 5], false).unwrap_err();
+        let expected = "(cols: 3, rows: 2) does not align with data len: 5";
+        assert!(err.to_string().ends_with(expected), "{err}");
+
+        let mut x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        let expected =
+            "(cols: 1..4, rows: 0..2) is outside of the matrix range: (cols: 3, rows: 2)";
+        let err = DenseMatrixView::new(&x, 0..2, 1..4).err().unwrap();
+        assert!(err.to_string().ends_with(expected), "{err}");
+        let err = DenseMatrixMutView::new(&mut x, 0..2, 1..4).err().unwrap();
+        assert!(err.to_string().ends_with(expected), "{err}");
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "(cols: 1..4, rows: 0..2) is outside of the matrix range: (cols: 3, rows: 2)"
+    )]
+    fn test_slice_outside_of_the_matrix_gives_the_sizes() {
+        let x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        x.slice(0..2, 1..4);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "(cols: 0..3, rows: 2..3) is outside of the matrix range: (cols: 3, rows: 2)"
+    )]
+    fn test_get_row_outside_of_the_matrix_gives_the_sizes() {
+        let x = DenseMatrix::new(2, 3, vec![1.; 6], false).unwrap();
+        x.get_row(2);
+    }
+
+    #[test]
     fn test_is_empty_view_not_empty() {
         let x = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.]]).unwrap();
         let v = DenseMatrixView::new(&x, 0..2, 0..2).unwrap();
@@ -830,7 +874,7 @@ mod tests {
     fn test_display() {
         let x = DenseMatrix::from_2d_array(&[&[1., 2., 3.], &[4., 5., 6.], &[7., 8., 9.]]).unwrap();
 
-        println!("{}", &x);
+        println!("{}", x);
     }
 
     #[test]
@@ -1027,5 +1071,13 @@ mod tests {
         assert!(!relative_eq!(a, b));
         assert!(!relative_eq!(a, d));
         assert!(relative_eq!(a, c));
+    }
+
+    #[test]
+    fn test_default_relative_epsilon() {
+        assert_eq!(
+            <DenseMatrix<f64> as RelativeEq>::default_relative_epsilon(),
+            f64::default_relative_epsilon()
+        );
     }
 }
