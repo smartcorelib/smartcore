@@ -38,7 +38,7 @@ use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
 use crate::naive_bayes::{
-    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape1D, Shape3DRagged,
+    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape3DRagged,
 };
 use crate::numbers::basenum::Number;
 #[cfg(feature = "serde")]
@@ -72,7 +72,6 @@ impl<T: Number + Unsigned> fmt::Display for CategoricalNBDistribution<T> {
             .field("class_count", &InlineDebug(&self.class_count))
             .field("class_priors", &InlineDebug(&self.class_priors))
             .field("n_features", &self.n_features)
-            .field("n_categories", &Shape1D(self.n_categories.len()))
             .field(
                 "coefficients",
                 &Shape3DRagged::from_nested(&self.coefficients),
@@ -647,7 +646,7 @@ mod tests {
 
         assert_eq!(
             cnb.to_string(),
-            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, n_categories: [2], coefficients: [2 x 2 x 2], category_count: [2 x 2 x 2] } }"
+            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, coefficients: [2 x 2 x 2], category_count: [2 x 2 x 2] } }"
         );
         assert_eq!(
             format!("{cnb:#}"),
@@ -658,7 +657,6 @@ mod tests {
                 "        class_count: [2, 2],\n",
                 "        class_priors: [0.5, 0.5],\n",
                 "        n_features: 2,\n",
-                "        n_categories: [2],\n",
                 "        coefficients: [2 x 2 x 2],\n",
                 "        category_count: [2 x 2 x 2],\n",
                 "    },\n",
@@ -670,7 +668,7 @@ mod tests {
         let cnb_ragged = CategoricalNB::fit(&x_ragged, &y, Default::default()).unwrap();
         assert_eq!(
             cnb_ragged.to_string(),
-            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, n_categories: [2], coefficients: [2 x 2 x 2..=4], category_count: [2 x 2 x 2..=4] } }"
+            "CategoricalNB { inner: CategoricalNBDistribution { class_labels: [0, 1], class_count: [2, 2], class_priors: [0.5, 0.5], n_features: 2, coefficients: [2 x 2 x 2..=4], category_count: [2 x 2 x 2..=4] } }"
         );
 
         let unfitted: CategoricalNB<u32, DenseMatrix<u32>, Vec<u32>> = CategoricalNB::new();

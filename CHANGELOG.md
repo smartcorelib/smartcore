@@ -6,11 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- `naive_bayes`: `Display` implementations for the naive Bayes classifiers and their distributions that print a bounded summary (class-level data and array shapes, supporting `{:#}` pretty-printing, with no trailing newline) while leaving full parameter arrays to `Debug`.
-
 ### Changed
-- `naive_bayes`: `Display` output now uses a compact `debug_struct`-style summary (class-level fields and parameter array shapes, no trailing newline) and no longer panics on unfitted models or `binarize: None`.
+- `naive_bayes`: `Display` for the naive Bayes classifiers and distributions prints a bounded `debug_struct` summary (class-level fields and parameter array shapes, supporting `{:#}`, with no trailing newline) and leaves full parameter arrays to `Debug` (#225). Fixes panics when formatting unfitted models or `BernoulliNB` with `binarize: None`.
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
 
 ### Fixed

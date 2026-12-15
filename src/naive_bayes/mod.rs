@@ -141,6 +141,8 @@ impl<T: fmt::Display> fmt::Debug for DisplayAsDebug<'_, T> {
 }
 
 /// Formats a short `Debug` value on a single line even when the outer formatter uses `{:#}`.
+///
+/// Uses `"{:?}"`, so outer formatting flags such as precision are ignored.
 pub(crate) struct InlineDebug<'a, T: fmt::Debug>(pub(crate) &'a T);
 
 impl<T: fmt::Debug> fmt::Debug for InlineDebug<'_, T> {
@@ -158,21 +160,18 @@ impl fmt::Debug for NoneToken {
     }
 }
 
-/// Renders the length of a feature-indexed 1D vector in O(1) space.
-pub(crate) struct Shape1D(pub(crate) usize);
-
-impl fmt::Debug for Shape1D {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "[{}]", self.0)
-    }
-}
-
 /// Renders the `[rows x cols]` shape of a 2D parameter array in O(1) space.
 pub(crate) struct Shape2D(usize, usize);
 
 impl Shape2D {
+    /// Reads the column count from the first row; callers pass rectangular 2D arrays.
     pub(crate) fn from_rows<T>(rows: &[Vec<T>]) -> Self {
-        Self(rows.len(), rows.first().map_or(0, Vec::len))
+        let cols = rows.first().map_or(0, Vec::len);
+        debug_assert!(
+            rows.iter().all(|row| row.len() == cols),
+            "Shape2D::from_rows expects rectangular rows"
+        );
+        Self(rows.len(), cols)
     }
 }
 
