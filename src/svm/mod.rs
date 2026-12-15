@@ -59,6 +59,18 @@ pub trait Kernel: Debug {
     }
 }
 
+/// Checks that the rows of `x`, with `shape`, have as many features as the
+/// support vectors, which keep every feature of a training row.
+fn check_features<T>(shape: (usize, usize), support_vectors: &[Vec<T>]) -> Result<(), Failed> {
+    let (n, m) = shape;
+    match support_vectors.first().map(Vec::len) {
+        Some(expected) if n > 0 && m != expected => Err(Failed::predict(&format!(
+            "Invalid number of features: {m}, expected: {expected}"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// A enumerator for all the kernels type to support.
 /// This allows kernel selection and parameterization ergonomic, type-safe, and ready for use in parameter structs like SVRParameters.
 /// You can construct kernels using the provided variants and builder-style methods.

@@ -81,7 +81,7 @@ use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 
-use crate::svm::{Kernel, Kernels};
+use crate::svm::{Kernel, Kernels, check_features};
 
 /// SVR Parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -251,6 +251,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
             .ok_or_else(|| {
                 Failed::predict("the model was saved without its kernel, fit it again")
             })?;
+        check_features(x.shape(), instances)?;
 
         let (n, _) = x.shape();
         let mut y_hat = Vec::with_capacity(n);
@@ -821,6 +822,31 @@ mod tests {
             .unwrap();
         for (p, t) in y_hat.iter().zip(y.iter()) {
             assert!((p - t).abs() <= 0.1 + 1e-2, "predicted {p} for target {t}");
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_with_wrong_number_of_features_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        for kernel in [Kernels::linear(), Kernels::rbf().with_gamma(0.5)] {
+            let parameters = SVRParameters::default().with_kernel(kernel);
+            let svr = SVR::fit(&x, &y, &parameters).unwrap();
+            for m in [1, 3] {
+                let wrong = DenseMatrix::new(2, m, vec![1.0; 2 * m], false).unwrap();
+                let expected = Some(Failed::predict(&format!(
+                    "Invalid number of features: {m}, expected: 2"
+                )));
+                assert_eq!(svr.predict(&wrong).err(), expected);
+            }
+            // Without rows there is nothing to predict.
+            let empty = DenseMatrix::new(0, 0, vec![], false).unwrap();
+            assert_eq!(svr.predict(&empty), Ok(vec![]));
         }
     }
 }
