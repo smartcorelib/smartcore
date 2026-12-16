@@ -147,8 +147,11 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn euclidian_distance_unsigned() {
+    fn euclidian_distance_integers() {
         let d: f64 = Euclidian::new().distance(&vec![0u8, 10], &vec![20u8, 0]);
         assert!((d - 500f64.sqrt()).abs() < 1e-8);
+
+        let d: f64 = Euclidian::new().distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - 80000f64.sqrt()).abs() < 1e-8);
     }
 }

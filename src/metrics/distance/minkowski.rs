@@ -104,8 +104,11 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn minkowski_distance_unsigned() {
+    fn minkowski_distance_integers() {
         let d: f64 = Minkowski::new(3).distance(&vec![0u8, 10], &vec![20u8, 0]);
         assert!((d - 9000f64.powf(1.0 / 3.0)).abs() < 1e-8);
+
+        let d: f64 = Minkowski::new(3).distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - 16000000f64.powf(1.0 / 3.0)).abs() < 1e-8);
     }
 }

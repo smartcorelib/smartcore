@@ -86,8 +86,11 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn manhattan_distance_unsigned() {
+    fn manhattan_distance_integers() {
         let d: f64 = Manhattan::new().distance(&vec![0u8, 10], &vec![20u8, 0]);
         assert!((d - 30.0).abs() < 1e-8);
+
+        let d: f64 = Manhattan::new().distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - 400.0).abs() < 1e-8);
     }
 }

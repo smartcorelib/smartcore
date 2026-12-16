@@ -169,10 +169,18 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn mahalanobis_distance_unsigned() {
-        let identity = DenseMatrix::from_2d_array(&[&[1., 0.], &[0., 1.]]).unwrap();
-        let mahalanobis = Mahalanobis::<u8, DenseMatrix<f64>>::new_from_covariance(&identity);
-        let d: f64 = mahalanobis.distance(&vec![0u8, 10], &vec![20u8, 0]);
-        assert!((d - 500f64.sqrt()).abs() < 1e-8);
+    fn mahalanobis_distance_integers() {
+        let cov = DenseMatrix::from_2d_array(&[&[2., 0.5], &[0.5, 1.]]).unwrap();
+        let expected = |a: Vec<f64>, b: Vec<f64>| {
+            Mahalanobis::<f64, DenseMatrix<f64>>::new_from_covariance(&cov).distance(&a, &b)
+        };
+
+        let d: f64 = Mahalanobis::<u8, DenseMatrix<f64>>::new_from_covariance(&cov)
+            .distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - expected(vec![0., 10.], vec![20., 0.])).abs() < 1e-8);
+
+        let d: f64 = Mahalanobis::<i8, DenseMatrix<f64>>::new_from_covariance(&cov)
+            .distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - expected(vec![-100., 100.], vec![100., -100.])).abs() < 1e-8);
     }
 }
