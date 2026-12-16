@@ -33,6 +33,8 @@ use crate::metrics::Metrics;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 /// Mean Absolute Error
+///
+/// The absolute errors are computed and summed in `f64`.
 pub struct MeanAbsoluteError<T> {
     _phantom: PhantomData<T>,
 }
@@ -62,13 +64,13 @@ impl<T: Number + FloatNumber> Metrics<T> for MeanAbsoluteError<T> {
         }
 
         let n = y_true.shape();
-        let mut ras: T = T::zero();
+        let mut ras = 0.0_f64;
         for i in 0..n {
-            let res: T = *y_true.get(i) - *y_pred.get(i);
+            let res = y_true.get(i).to_f64().unwrap() - y_pred.get(i).to_f64().unwrap();
             ras += res.abs();
         }
 
-        ras.to_f64().unwrap() / n as f64
+        ras / n as f64
     }
 }
 
@@ -90,5 +92,20 @@ mod tests {
 
         assert!((score1 - 0.5).abs() < 1e-8);
         assert!((score2 - 0.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn mean_absolute_error_f32() {
+        // The sum of the absolute errors, 16777219, is not exact in f32.
+        let y_true: Vec<f32> = vec![16777216., 1., 1., 1.];
+        let y_pred: Vec<f32> = vec![0.; 4];
+
+        let score: f64 = MeanAbsoluteError::new().get_score(&y_true, &y_pred);
+
+        assert_eq!(score, 4194304.75);
     }
 }
