@@ -104,16 +104,14 @@ pub struct RidgeRegressionParameters<T: Number + RealNumber> {
 
 /// Ridge Regression grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct RidgeRegressionSearchParameters<T: Number + RealNumber> {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Solver to use for estimation of regression coefficients.
     pub solver: Vec<RidgeRegressionSolverName>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Regularization parameter.
     pub alpha: Vec<T>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If true, divide each regressor by its standard deviation.
     /// Regressors are centered only when `fit_intercept` is true.
     pub normalize: Vec<bool>,

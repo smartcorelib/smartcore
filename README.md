@@ -37,7 +37,7 @@ Add to Cargo.toml:
 
 ```toml
 [dependencies]
-smartcore = "^0.7"
+smartcore = "0.9.1"
 ```
 
 For the latest changes from the `main` branch:
@@ -68,7 +68,7 @@ Check Cargo.toml for available features and compatibility notes.
 >
 > ```toml
 > [dependencies]
-> smartcore = { version = "^0.7", features = ["datasets", "std_rand"] }
+> smartcore = { version = "0.9.1", features = ["datasets", "std_rand"] }
 > ```
 
 ## Quick start

@@ -92,11 +92,11 @@ impl<T: Number + RealNumber, X: Array2<T> + EVDDecomposable<T>> PartialEq for LD
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone, Default)]
 /// LDA parameters
 #[must_use]
 pub struct LDAParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of discriminant directions to keep. When `None` the largest useful number,
     /// `min(n_classes - 1, n_features)`, is used.
     pub n_components: Option<usize>,
@@ -112,10 +112,10 @@ impl LDAParameters {
 
 /// LDA grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct LDASearchParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of discriminant directions to keep.
     pub n_components: Vec<Option<usize>>,
 }
