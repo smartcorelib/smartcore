@@ -118,7 +118,7 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Mahalanobis<T, DenseMatrix<f64
         let z: Vec<f64> = x
             .iterator(0)
             .zip(y.iterator(0))
-            .map(|(&a, &b)| (a - b).to_f64().unwrap())
+            .map(|(&a, &b)| a.to_f64().unwrap() - b.to_f64().unwrap())
             .collect();
 
         // np.dot(np.dot((a-b),VI),(a-b).T)
@@ -162,5 +162,17 @@ mod tests {
         let md: f64 = mahalanobis.distance(&a, &b);
 
         assert!((md - 5.33).abs() < 1e-2);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn mahalanobis_distance_unsigned() {
+        let identity = DenseMatrix::from_2d_array(&[&[1., 0.], &[0., 1.]]).unwrap();
+        let mahalanobis = Mahalanobis::<u8, DenseMatrix<f64>>::new_from_covariance(&identity);
+        let d: f64 = mahalanobis.distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - 500f64.sqrt()).abs() < 1e-8);
     }
 }

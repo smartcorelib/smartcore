@@ -56,7 +56,7 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Manhattan<T> {
         let dist: f64 = x
             .iterator(0)
             .zip(y.iterator(0))
-            .map(|(&a, &b)| (a - b).to_f64().unwrap().abs())
+            .map(|(&a, &b)| (a.to_f64().unwrap() - b.to_f64().unwrap()).abs())
             .sum();
 
         dist
@@ -79,5 +79,15 @@ mod tests {
         let l1: f64 = Manhattan::new().distance(&a, &b);
 
         assert!((l1 - 9.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn manhattan_distance_unsigned() {
+        let d: f64 = Manhattan::new().distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - 30.0).abs() < 1e-8);
     }
 }
