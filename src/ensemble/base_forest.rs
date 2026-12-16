@@ -6,14 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::ensemble::max_features::MaxFeatures;
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array1, Array2, ArrayView2};
-use crate::linalg::basic::arrays::{ArrayView1, MutArrayView1};
+use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1, ArrayView2};
 use crate::linalg::basic::matrix::DenseMatrix;
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 
 use crate::rand_custom::get_rng_impl;
-use crate::tree::base_tree::{BaseTree, BaseTreeParameters, Splitter};
+use crate::tree::base_tree::{BaseTree, BaseTreeParameters, Splitter, argsort_column_nan_last};
 use crate::tree::criterion::{ClassificationOutput, Criterion, LeafOutput};
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -189,8 +188,8 @@ impl<
                 let mut the_order: Vec<Vec<usize>> = Vec::with_capacity(num_attributes);
 
                 for i in 0..num_attributes {
-                    let mut col_i: Vec<TX> = x.get_col(i).iterator(0).copied().collect();
-                    the_order.push(col_i.argsort_mut());
+                    let col_i: Vec<TX> = x.get_col(i).iterator(0).copied().collect();
+                    the_order.push(argsort_column_nan_last(&col_i));
                 }
                 Some(the_order)
             }

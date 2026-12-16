@@ -9,7 +9,7 @@ use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array1, Array2, MutArrayView1};
+use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::rand_custom::get_rng_impl;
 use crate::tree::criterion::{ClassificationOutput, Criterion, LeafOutput};
@@ -354,6 +354,20 @@ impl NodeElement for UnitElement {
     }
 }
 
+/// Sort column indices ascending by value, placing `NaN` values last.
+pub(crate) fn argsort_column_nan_last<TX: Number + PartialOrd>(col: &[TX]) -> Vec<usize> {
+    let mut indices: Vec<usize> = (0..col.len()).collect();
+    indices.sort_by(|&a, &b| match col[a].partial_cmp(&col[b]) {
+        Some(ord) => ord,
+        None => {
+            let a_is_nan = col[a].to_f64().is_none_or(f64::is_nan);
+            let b_is_nan = col[b].to_f64().is_none_or(f64::is_nan);
+            a_is_nan.cmp(&b_is_nan)
+        }
+    });
+    indices
+}
+
 // Checks whether the example indicated by node_element is a "true child" for this node.
 fn is_true_sample<'a, E, TX, TY, X, Y, C>(
     node_element: &E,
@@ -505,8 +519,8 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
                 let mut the_order: Vec<Vec<usize>> = Vec::with_capacity(num_attributes);
 
                 for i in 0..num_attributes {
-                    let mut col_i: Vec<TX> = x.get_col(i).iterator(0).copied().collect();
-                    the_order.push(col_i.argsort_mut());
+                    let col_i: Vec<TX> = x.get_col(i).iterator(0).copied().collect();
+                    the_order.push(argsort_column_nan_last(&col_i));
                 }
                 Some(the_order)
             }
@@ -801,30 +815,34 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
         let n_node = visitor.end_idx - visitor.start_idx;
         let vals = &mut workspace.column_values[..n_node];
 
-        let mut min_val = TX::max_value();
-        let mut max_val = TX::min_value();
+        let mut min_val = f64::INFINITY;
+        let mut max_val = f64::NEG_INFINITY;
+        let mut has_nan = false;
         let elems = &workspace.columns[0][visitor.start_idx..visitor.end_idx];
         for (dst, e) in vals.iter_mut().zip(elems) {
-            let val = *visitor.x.get((e.row(), j));
-            if val < min_val {
-                min_val = val;
+            let v = visitor.x.get((e.row(), j)).to_f64().unwrap();
+            if v.is_finite() {
+                if v < min_val {
+                    min_val = v;
+                }
+                if v > max_val {
+                    max_val = v;
+                }
+            } else if v.is_nan() {
+                has_nan = true;
             }
-            if val > max_val {
-                max_val = val;
-            }
-            *dst = val.to_f64().unwrap();
+            *dst = v;
         }
 
-        // Convert min_val and max_val to f64 first, so that values that are different in type TX
-        // but equal in f64 do not end up panicking the call to the rng.random_range function.
-        let min_val = min_val.to_f64().unwrap();
-        let max_val = max_val.to_f64().unwrap();
-
-        if min_val >= max_val {
+        // Compute the split range in f64 from finite values only, so non-finite values or
+        // values that differ in TX but are equal in f64 do not panic in rng.random_range.
+        let split_value = if min_val < max_val {
+            rng.random_range(min_val..max_val)
+        } else if has_nan && min_val.is_finite() {
+            min_val
+        } else {
             return;
-        }
-
-        let split_value = rng.random_range(min_val..max_val);
+        };
 
         let mut true_count = 0;
         let true_stats = &mut workspace.true_stats;
@@ -879,6 +897,10 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
         // set the "previous" element equal to the first one, so we don't have to deal with Option
         let first_row_idx = workspace.columns[j][visitor.start_idx].row();
         let mut prevx = visitor.x.get((first_row_idx, j)).to_f64().unwrap();
+        // NaN values are sorted last, so if the first value is NaN all values in this node are NaN.
+        if prevx.is_nan() {
+            return;
+        }
 
         let min_samples_leaf = self.parameters().min_samples_leaf;
 
@@ -900,6 +922,9 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
             let false_count = n - true_count;
 
             if true_count < min_samples_leaf || false_count < min_samples_leaf {
+                if x_ij.is_nan() {
+                    break;
+                }
                 prevx = x_ij;
                 true_count += elem.count();
                 criterion.add(
@@ -914,17 +939,27 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
             let proxy = criterion.proxy_improvement(true_stats, false_stats);
 
             if proxy > best_split.proxy_score {
-                // compute the midpoint in a way that does not overflow when x_ij and prevx have the same sign
-                let mid = prevx + (x_ij - prevx) / 2.0;
+                let threshold = if x_ij.is_nan() {
+                    // Place all non-NaN values in the true branch and all NaN values in the false branch.
+                    prevx
+                } else {
+                    // compute the midpoint in a way that does not overflow when x_ij and prevx have the same sign
+                    let mid = prevx + (x_ij - prevx) / 2.0;
 
-                // The midpoint should put prevx in the true branch, and x_ij in the false branch.
-                // However, mid could round up to x_ij, in which case we would also assign x_ij to the true branch.
-                // In this case, we set the midpoint equal to prevx, which is always smaller
-                // than x_ij.
-                let threshold = if mid < x_ij { mid } else { prevx };
+                    // The midpoint should put prevx in the true branch, and x_ij in the false branch.
+                    // However, mid could round up to x_ij, in which case we would also assign x_ij to the true branch.
+                    // In this case, we set the midpoint equal to prevx, which is always smaller
+                    // than x_ij.
+                    if mid < x_ij { mid } else { prevx }
+                };
                 best_split.proxy_score = proxy;
                 best_split.split_feature = j;
                 best_split.split_value = threshold;
+            }
+
+            // NaN values are sorted last, so no further splits exist in this column.
+            if x_ij.is_nan() {
+                break;
             }
 
             prevx = x_ij;
@@ -1842,8 +1877,8 @@ mod tests {
     fn order_of(x: &DenseMatrix<f64>) -> Vec<Vec<usize>> {
         (0..x.shape().1)
             .map(|j| {
-                let mut col: Vec<f64> = x.get_col(j).iterator(0).copied().collect();
-                col.argsort_mut()
+                let col: Vec<f64> = x.get_col(j).iterator(0).copied().collect();
+                argsort_column_nan_last(&col)
             })
             .collect()
     }
@@ -2368,8 +2403,8 @@ mod tests {
         .unwrap();
         let order: Vec<Vec<usize>> = (0..2)
             .map(|j| {
-                let mut col: Vec<f64> = x.get_col(j).iterator(0).copied().collect();
-                col.argsort_mut()
+                let col: Vec<f64> = x.get_col(j).iterator(0).copied().collect();
+                argsort_column_nan_last(&col)
             })
             .collect();
         SplitScoreFixture {
@@ -3374,5 +3409,196 @@ mod tests {
         let mut changed: ClassTree = postcard::from_bytes(&bytes).unwrap();
         changed.leaf_probabilities[0] += 0.5;
         assert_ne!(tree, changed);
+    }
+
+    // ── NaN handling in X (Issue #486) ───────────────────────────────────────
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn argsort_column_nan_last_orders_non_nan_before_nan() {
+        let mut col: Vec<f64> = (0..40)
+            .map(|i| {
+                if i % 5 == 0 {
+                    f64::NAN
+                } else {
+                    (40 - i) as f64
+                }
+            })
+            .collect();
+        col.push(f64::NEG_INFINITY);
+        col.push(f64::INFINITY);
+        let order = argsort_column_nan_last(&col);
+        assert_eq!(order.len(), col.len());
+
+        let first_nan = order.iter().position(|&idx| col[idx].is_nan()).unwrap();
+        assert!(order[..first_nan].iter().all(|&idx| !col[idx].is_nan()));
+        assert!(order[first_nan..].iter().all(|&idx| col[idx].is_nan()));
+        for pair in order[..first_nan].windows(2) {
+            assert!(col[pair[0]] <= col[pair[1]]);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn dtr_nan_goes_to_false_branch_and_matches_predict() {
+        use crate::tree::decision_tree_regressor::DecisionTreeRegressor;
+
+        // NaN placed in the middle and start of X must not disrupt finite ordering,
+        // and the tree must be able to split finite values from NaN.
+        let x = DenseMatrix::from_2d_array(&[&[f64::NAN], &[1.0], &[f64::NAN], &[2.0], &[3.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![100.0, 1.0, 100.0, 2.0, 3.0];
+
+        let model = DecisionTreeRegressor::fit(&x, &y, Default::default()).unwrap();
+        let preds = model.predict(&x).unwrap();
+        for (expected, actual) in y.iter().zip(preds.iter()) {
+            assert!(
+                (expected - actual).abs() < 1e-6,
+                "expected {expected}, got {actual}"
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn dtr_all_nan_feature_returns_mean_prediction() {
+        use crate::tree::decision_tree_regressor::DecisionTreeRegressor;
+
+        let x = DenseMatrix::from_2d_array(&[&[f64::NAN], &[f64::NAN], &[f64::NAN]]).unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 3.0];
+
+        let model = DecisionTreeRegressor::fit(&x, &y, Default::default()).unwrap();
+        let preds = model.predict(&x).unwrap();
+        for actual in preds {
+            assert!((actual - 2.0).abs() < 1e-6, "expected 2.0, got {actual}");
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn dtr_large_nan_input_does_not_panic() {
+        use crate::tree::decision_tree_regressor::DecisionTreeRegressor;
+
+        // Large column (>32 rows) with many NaNs used to trigger unstable sort / OOB panics
+        // with argsort_mut.
+        let rows: Vec<Vec<f64>> = (0..64)
+            .map(|i| {
+                let x0 = if i % 4 == 0 {
+                    f64::NAN
+                } else {
+                    (i % 13) as f64
+                };
+                let x1 = if i % 7 == 0 {
+                    f64::NAN
+                } else {
+                    (64 - i) as f64
+                };
+                vec![x0, x1]
+            })
+            .collect();
+        let x = DenseMatrix::from_2d_vec(&rows).unwrap();
+        let y: Vec<f64> = (0..64)
+            .map(|i| if i % 4 == 0 { 50.0 } else { (i % 13) as f64 })
+            .collect();
+
+        let model = DecisionTreeRegressor::fit(&x, &y, Default::default()).unwrap();
+        let preds = model.predict(&x).unwrap();
+        assert!(preds.iter().all(|v| v.is_finite()));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn forest_regressors_handle_nan_in_x() {
+        use crate::ensemble::extra_trees_regressor::{
+            ExtraTreesRegressor, ExtraTreesRegressorParameters,
+        };
+        use crate::ensemble::random_forest_regressor::{
+            RandomForestRegressor, RandomForestRegressorParameters,
+        };
+
+        // Mix of finite values, constant finite + NaN column, and all-NaN column.
+        let x = DenseMatrix::from_2d_array(&[
+            &[f64::NAN, 1.0, f64::NAN],
+            &[1.0, 1.0, f64::NAN],
+            &[2.0, f64::NAN, f64::NAN],
+            &[3.0, 1.0, f64::NAN],
+            &[f64::NAN, f64::NAN, f64::NAN],
+            &[4.0, 1.0, f64::NAN],
+        ])
+        .unwrap();
+        let y: Vec<f64> = vec![100.0, 1.0, 2.0, 3.0, 100.0, 4.0];
+
+        let rf = RandomForestRegressor::fit(
+            &x,
+            &y,
+            RandomForestRegressorParameters::default()
+                .with_n_trees(10)
+                .with_seed(42),
+        )
+        .unwrap();
+        let rf_preds = rf.predict(&x).unwrap();
+        assert!(rf_preds.iter().all(|v| v.is_finite()));
+
+        let et = ExtraTreesRegressor::fit(
+            &x,
+            &y,
+            ExtraTreesRegressorParameters::default()
+                .with_n_trees(10)
+                .with_seed(42),
+        )
+        .unwrap();
+        let et_preds = et.predict(&x).unwrap();
+        assert!(et_preds.iter().all(|v| v.is_finite()));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn tree_and_extra_trees_classifiers_handle_nan_in_x() {
+        use crate::ensemble::extra_trees_classifier::{
+            ExtraTreesClassifier, ExtraTreesClassifierParameters,
+        };
+        use crate::tree::decision_tree_classifier::DecisionTreeClassifier;
+
+        let x = DenseMatrix::from_2d_array(&[
+            &[f64::NAN],
+            &[1.0],
+            &[2.0],
+            &[f64::NAN],
+            &[3.0],
+            &[f64::NAN],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![1, 0, 0, 1, 0, 1];
+
+        let dtc = DecisionTreeClassifier::fit(&x, &y, Default::default()).unwrap();
+        assert_eq!(dtc.predict(&x).unwrap(), y);
+
+        let etc = ExtraTreesClassifier::fit(
+            &x,
+            &y,
+            ExtraTreesClassifierParameters::default()
+                .with_n_trees(10)
+                .with_seed(42),
+        )
+        .unwrap();
+        assert_eq!(etc.predict(&x).unwrap(), y);
     }
 }

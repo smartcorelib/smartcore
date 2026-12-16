@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ci`: release benchmarks run with the corrected workflow (#574).
 - `metrics`: `R2` accumulates sums and squared differences in `f64` (#569), preventing integer target mean truncation and overflow, improving accuracy slightly for `f32` inputs, and returning `NaN` for infinite (`inf`/`-inf`) `y_true` values.
 - `linalg`: `Array::is_empty` for `Vec`, slices, `VecView` and `VecMutView` returns `true` only when the array has no elements. Before this change, it returned the opposite value: `false` for an empty array and `true` for an array with elements.
+- `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) now sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#486). Training and `predict` now agree and always route `NaN` values to the false branch without panicking.
 
 ## [0.9.0] - 2026-12-12
 
