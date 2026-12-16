@@ -58,13 +58,39 @@ pub trait Kernel: Debug {
 ///
 /// # Examples
 ///
-/// ```
-/// use smartcore::svm::Kernels;
+/// Define the kernel candidates at compile time. At runtime, copy them into
+/// a vector for an SVR grid search.
 ///
-/// let linear = Kernels::linear();
-/// let rbf = Kernels::rbf().with_gamma(0.5);
-/// let poly = Kernels::polynomial().with_degree(3.0).with_gamma(0.5).with_coef0(1.0);
-/// let sigmoid = Kernels::sigmoid().with_gamma(0.2).with_coef0(0.0);
+/// ```
+/// use smartcore::linalg::basic::matrix::DenseMatrix;
+/// use smartcore::svm::Kernels;
+/// use smartcore::svm::search::svr_params::SVRSearchParameters;
+///
+/// const CANDIDATES: [Kernels; 4] = [
+///     Kernels::linear(),
+///     Kernels::rbf().with_gamma(0.5),
+///     Kernels::polynomial()
+///         .with_degree(3.0)
+///         .with_gamma(0.5)
+///         .with_coef0(2.0),
+///     Kernels::sigmoid().with_gamma(0.2).with_coef0(0.0),
+/// ];
+///
+/// assert_eq!(CANDIDATES, [
+///     Kernels::Linear,
+///     Kernels::RBF { gamma: Some(0.5) },
+///     Kernels::Polynomial {
+///         degree: Some(3.0),
+///         gamma: Some(0.5),
+///         coef0: Some(2.0),
+///     },
+///     Kernels::Sigmoid { gamma: Some(0.2), coef0: Some(0.0) },
+/// ]);
+///
+/// let params = SVRSearchParameters::<f64, DenseMatrix<f64>> {
+///     kernel: CANDIDATES.to_vec(),
+///     ..Default::default()
+/// };
 /// ```
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
@@ -133,7 +159,7 @@ impl Kernels {
     ///
     /// The linear kernel computes the dot product between two vectors:
     /// K(x, y) = <x, y>
-    pub fn linear() -> Self {
+    pub const fn linear() -> Self {
         Kernels::Linear
     }
 
@@ -143,7 +169,7 @@ impl Kernels {
     /// K(x, y) = exp(-gamma * ||x-y||²)
     ///
     /// You should specify gamma using `with_gamma()` before using this kernel.
-    pub fn rbf() -> Self {
+    pub const fn rbf() -> Self {
         Kernels::RBF { gamma: None }
     }
 
@@ -156,7 +182,7 @@ impl Kernels {
     /// - gamma: None (must be specified)
     /// - degree: None (must be specified)
     /// - coef0: 1.0
-    pub fn polynomial() -> Self {
+    pub const fn polynomial() -> Self {
         Kernels::Polynomial {
             gamma: None,
             degree: None,
@@ -173,7 +199,7 @@ impl Kernels {
     /// - gamma: None (must be specified)
     /// - coef0: 1.0
     ///
-    pub fn sigmoid() -> Self {
+    pub const fn sigmoid() -> Self {
         Kernels::Sigmoid {
             gamma: None,
             coef0: Some(1.0),
@@ -187,7 +213,7 @@ impl Kernels {
     /// - For Polynomial: Scaling factor for the dot product.
     /// - For Sigmoid: Scaling factor for the dot product.
     ///
-    pub fn with_gamma(self, gamma: f64) -> Self {
+    pub const fn with_gamma(self, gamma: f64) -> Self {
         match self {
             Kernels::RBF { .. } => Kernels::RBF { gamma: Some(gamma) },
             Kernels::Polynomial { degree, coef0, .. } => Kernels::Polynomial {
@@ -208,7 +234,7 @@ impl Kernels {
     /// The degree parameter controls the flexibility of the decision boundary.
     /// Higher degrees create more complex boundaries but may lead to overfitting.
     ///
-    pub fn with_degree(self, degree: f64) -> Self {
+    pub const fn with_degree(self, degree: f64) -> Self {
         match self {
             Kernels::Polynomial { gamma, coef0, .. } => Kernels::Polynomial {
                 degree: Some(degree),
@@ -225,7 +251,7 @@ impl Kernels {
     /// - For Polynomial: Controls the influence of higher-degree vs. lower-degree terms.
     /// - For Sigmoid: Acts as a threshold/bias term.
     ///
-    pub fn with_coef0(self, coef0: f64) -> Self {
+    pub const fn with_coef0(self, coef0: f64) -> Self {
         match self {
             Kernels::Polynomial { degree, gamma, .. } => Kernels::Polynomial {
                 degree,
