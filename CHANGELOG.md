@@ -15,13 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
 - The optional `lazymatrix` dependency now uses version 0.12 (#586).
-- `LU::pivot` returns a square row permutation matrix for rectangular inputs. LU solve rejects rectangular coefficient matrices.
+- `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
 - `metrics`: the `Euclidian`, `Manhattan`, `Minkowski` and `Mahalanobis` distances convert each value to `f64` before they subtract. Before this change, integer inputs could overflow, for example `u8` pixel values in `KNNClassifier`, which panics when overflow checks are on. For `f32` inputs, the distances can change in the last bits, and integers above 2^53 lose precision in the conversion (#589).
 - `serde`: a parameter struct that is deserialized from data without a field gets the value of that field from `Default::default()`. Before this change, it got the default of the field type (for example `k = 0` in `KMeansParameters`). The KNN and DBSCAN parameters, which have `Default` only for `Euclidian` (#174), and the `BernoulliNB` and `LogisticRegressionSearchParameters` structs, whose `Default` needs more bounds than the struct has, do not change (#175).
-- `tree`, `ensemble`: the tree splitters sort `NaN` last and route it to the false branch during training and prediction (#593). The random splitter accepts finite endpoints even when their difference overflows.
+- `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#593). Training and `predict` agree and always route `NaN` values to the false branch without panicking. The random splitter accepts finite endpoints even when their difference overflows.
 
 ## [0.9.1] - 2026-12-16
 
