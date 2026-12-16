@@ -106,7 +106,7 @@ impl SVDParameters {
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct SVDSearchParameters {
-    /// Maximum number of iterations of the k-means algorithm for a single run.
+    /// Number of components to keep.
     pub n_components: Vec<usize>,
 }
 
