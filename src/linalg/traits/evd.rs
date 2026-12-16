@@ -34,7 +34,7 @@
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 #![expect(non_snake_case)]
 
-use crate::error::Failed;
+use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
@@ -66,7 +66,10 @@ pub trait EVDDecomposable<T: Number + RealNumber>: Array2<T> {
     fn evd_mut(mut self, symmetric: bool) -> Result<EVD<T, Self>, Failed> {
         let (nrows, ncols) = self.shape();
         if ncols != nrows {
-            panic!("Matrix is not square: {nrows} x {ncols}");
+            return Err(Failed::because(
+                FailedError::DecompositionFailed,
+                &format!("Matrix is not square: {nrows} x {ncols}"),
+            ));
         }
 
         let n = nrows;
@@ -79,7 +82,7 @@ pub trait EVDDecomposable<T: Number + RealNumber>: Array2<T> {
             // Tridiagonalize.
             tred2(&mut V, &mut d, &mut e);
             // Diagonalize.
-            tql2(&mut V, &mut d, &mut e);
+            tql2(&mut V, &mut d, &mut e)?;
         } else {
             let scale = balance(&mut self);
 
@@ -89,7 +92,7 @@ pub trait EVDDecomposable<T: Number + RealNumber>: Array2<T> {
 
             eltran(&self, &mut V, &perm);
 
-            hqr2(&mut self, &mut V, &mut d, &mut e);
+            hqr2(&mut self, &mut V, &mut d, &mut e)?;
             balbak(&mut V, &scale);
             sort(&mut d, &mut e, &mut V);
         }
@@ -196,7 +199,11 @@ fn tred2<T: Number + RealNumber, M: Array2<T>>(V: &mut M, d: &mut [T], e: &mut [
     e[0] = T::zero();
 }
 
-fn tql2<T: Number + RealNumber, M: Array2<T>>(V: &mut M, d: &mut [T], e: &mut [T]) {
+fn tql2<T: Number + RealNumber, M: Array2<T>>(
+    V: &mut M,
+    d: &mut [T],
+    e: &mut [T],
+) -> Result<(), Failed> {
     let (n, _) = V.shape();
     for i in 1..n {
         e[i - 1] = e[i];
@@ -226,7 +233,10 @@ fn tql2<T: Number + RealNumber, M: Array2<T>>(V: &mut M, d: &mut [T], e: &mut [T
             loop {
                 iter += 1;
                 if iter >= 30 {
-                    panic!("Too many iterations");
+                    return Err(Failed::because(
+                        FailedError::DecompositionFailed,
+                        "Too many iterations in tql2",
+                    ));
                 }
 
                 let mut g = d[l];
@@ -302,6 +312,8 @@ fn tql2<T: Number + RealNumber, M: Array2<T>>(V: &mut M, d: &mut [T], e: &mut [T
             }
         }
     }
+
+    Ok(())
 }
 
 fn balance<T: Number + RealNumber, M: Array2<T>>(A: &mut M) -> Vec<T> {
@@ -416,7 +428,12 @@ fn eltran<T: Number + RealNumber, M: Array2<T>>(A: &M, V: &mut M, perm: &[usize]
     }
 }
 
-fn hqr2<T: Number + RealNumber, M: Array2<T>>(A: &mut M, V: &mut M, d: &mut [T], e: &mut [T]) {
+fn hqr2<T: Number + RealNumber, M: Array2<T>>(
+    A: &mut M,
+    V: &mut M,
+    d: &mut [T],
+    e: &mut [T],
+) -> Result<(), Failed> {
     let (n, _) = A.shape();
     let mut z = T::zero();
     let mut s = T::zero();
@@ -510,7 +527,10 @@ fn hqr2<T: Number + RealNumber, M: Array2<T>>(A: &mut M, V: &mut M, d: &mut [T],
                     }
                 } else {
                     if its == 30 {
-                        panic!("Too many iterations in hqr");
+                        return Err(Failed::because(
+                            FailedError::DecompositionFailed,
+                            "Too many iterations in hqr",
+                        ));
                     }
                     if its == 10 || its == 20 {
                         t += x;
@@ -764,6 +784,8 @@ fn hqr2<T: Number + RealNumber, M: Array2<T>>(A: &mut M, V: &mut M, d: &mut [T],
             }
         }
     }
+
+    Ok(())
 }
 
 fn balbak<T: Number + RealNumber, M: Array2<T>>(V: &mut M, scale: &[T]) {
@@ -916,5 +938,50 @@ mod tests {
         for (i, eigen_values_e_i) in eigen_values_e.iter().enumerate() {
             assert!((eigen_values_e_i - evd.e[i]).abs() < 1e-4);
         }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn decompose_non_square_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0]]).unwrap();
+        let err_sym = a.evd(true).unwrap_err();
+        assert_eq!(err_sym.error(), FailedError::DecompositionFailed);
+        let err_asym = a.evd(false).unwrap_err();
+        assert_eq!(err_asym.error(), FailedError::DecompositionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn tql2_non_convergence_returns_error() {
+        let mut v = DenseMatrix::eye(2);
+        let mut d = [f64::NAN, 0.0];
+        let mut e = [0.0, 1.0];
+        let err = tql2(&mut v, &mut d, &mut e).unwrap_err();
+        assert_eq!(err.error(), FailedError::DecompositionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn hqr2_non_convergence_returns_error() {
+        let mut a = DenseMatrix::from_2d_array(&[
+            &[f64::NAN, 1.0, 0.0],
+            &[1.0, 0.0, 1.0],
+            &[0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let mut v = DenseMatrix::eye(3);
+        let mut d = [0.0, 0.0, 0.0];
+        let mut e = [0.0, 0.0, 0.0];
+        let err = hqr2(&mut a, &mut v, &mut d, &mut e).unwrap_err();
+        assert_eq!(err.error(), FailedError::DecompositionFailed);
     }
 }

@@ -302,7 +302,10 @@ pub trait SVDDecomposable<T: Number + RealNumber>: Array2<T> {
                 }
 
                 if iteration == 29 {
-                    panic!("no convergence in 30 iterations");
+                    return Err(Failed::because(
+                        FailedError::DecompositionFailed,
+                        "SVD did not converge in 30 iterations",
+                    ));
                 }
 
                 let mut x = w[l];
@@ -450,11 +453,14 @@ impl<T: Number + RealNumber, M: SVDDecomposable<T>> SVD<T, M> {
         let p = b.shape().1;
 
         if self.U.shape().0 != b.shape().0 {
-            panic!(
-                "Dimensions do not agree. U.nrows should equal b.nrows but is {}, {}",
-                self.U.shape().0,
-                b.shape().0
-            );
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!(
+                    "Dimensions do not agree. U.nrows should equal b.nrows but is {}, {}",
+                    self.U.shape().0,
+                    b.shape().0
+                ),
+            ));
         }
 
         // The solution has self.n rows; it cannot be written back into a
@@ -788,5 +794,30 @@ mod tests {
 
         assert!(a.svd_solve(b.clone()).is_err());
         assert!(a.svd_solve_mut(b).is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn solve_row_dimension_mismatch_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[1.0, 2.0], &[3.0, 4.0], &[5.0, 6.0]]).unwrap();
+        let b = DenseMatrix::from_2d_array(&[&[1.0], &[2.0]]).unwrap();
+        let err = a.svd_solve(b.clone()).unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
+        let err_mut = a.svd_solve_mut(b).unwrap_err();
+        assert_eq!(err_mut.error(), FailedError::SolutionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svd_non_convergence_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[f64::NAN, 1.0], &[1.0, 0.0]]).unwrap();
+        let err = a.svd().unwrap_err();
+        assert_eq!(err.error(), FailedError::DecompositionFailed);
     }
 }

@@ -102,7 +102,12 @@ impl<T: Number + RealNumber, M: Array2<T>> QR<T, M> {
         let (b_nrows, b_ncols) = b.shape();
 
         if b_nrows != m {
-            panic!("Row dimensions do not agree: A is {m} x {n}, but B is {b_nrows} x {b_ncols}");
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!(
+                    "Row dimensions do not agree: A is {m} x {n}, but B is {b_nrows} x {b_ncols}"
+                ),
+            ));
         }
 
         if self.singular {
@@ -254,5 +259,18 @@ mod tests {
         let b = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0]]).unwrap();
 
         assert!(a.qr_solve_mut(b).is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn solve_row_dimension_mismatch_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[0.9, 0.4, 0.7], &[0.4, 0.5, 0.3], &[0.7, 0.3, 0.8]])
+            .unwrap();
+        let b = DenseMatrix::from_2d_array(&[&[0.5, 0.2], &[0.5, 0.8]]).unwrap();
+        let err = a.qr_solve_mut(b).unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
     }
 }

@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 use std::fmt::Debug;
 use std::marker::PhantomData;
 
-use crate::error::Failed;
+use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
@@ -126,7 +126,10 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         let (m, n) = self.LU.shape();
 
         if m != n {
-            panic!("Matrix is not square: {m}x{n}");
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!("Matrix is not square: {m}x{n}"),
+            ));
         }
 
         let mut inv = M::zeros(n, n);
@@ -143,11 +146,17 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         let (b_m, b_n) = b.shape();
 
         if b_m != m {
-            panic!("Row dimensions do not agree: A is {m} x {n}, but B is {b_m} x {b_n}");
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!("Row dimensions do not agree: A is {m} x {n}, but B is {b_m} x {b_n}"),
+            ));
         }
 
         if self.singular {
-            panic!("Matrix is singular.");
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                "Matrix is singular.",
+            ));
         }
 
         let mut X = M::zeros(b_m, b_n);
@@ -287,5 +296,40 @@ mod tests {
                 .unwrap();
         let a_inv = a.lu().and_then(|lu| lu.inverse()).unwrap();
         assert!(relative_eq!(a_inv, expected, epsilon = 1e-4));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn inverse_non_square_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+        let err = a.lu().unwrap().inverse().unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn solve_row_dimension_mismatch_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[1., 2., 3.], &[0., 1., 5.], &[5., 6., 0.]]).unwrap();
+        let b = DenseMatrix::from_2d_array(&[&[1.], &[2.]]).unwrap();
+        let err = a.lu_solve_mut(b).unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn solve_singular_matrix_returns_error() {
+        let a = DenseMatrix::from_2d_array(&[&[1., 2.], &[2., 4.]]).unwrap();
+        let b = DenseMatrix::from_2d_array(&[&[1.], &[2.]]).unwrap();
+        let err = a.lu_solve_mut(b).unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
     }
 }

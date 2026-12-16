@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
+- `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
 - `metrics`: the `Euclidian`, `Manhattan`, `Minkowski` and `Mahalanobis` distances convert each value to `f64` before they subtract. Before this change, integer inputs could overflow, for example `u8` pixel values in `KNNClassifier`, which panics when overflow checks are on. For `f32` inputs, the distances can change in the last bits, and integers above 2^53 lose precision in the conversion (#589).
