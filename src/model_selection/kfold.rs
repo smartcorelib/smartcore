@@ -1,7 +1,7 @@
 //! # KFold
 //!
 //! Defines k-fold cross validator.
-use std::fmt::{Debug, Display};
+use core::fmt::{Debug, Display};
 
 use crate::linalg::basic::arrays::Array2;
 use crate::model_selection::BaseKFold;

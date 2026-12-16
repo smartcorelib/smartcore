@@ -1,7 +1,7 @@
-use std::fmt;
-use std::fmt::{Debug, Display};
-use std::ops::Range;
-use std::slice::Iter;
+use core::fmt;
+use core::fmt::{Debug, Display};
+use core::ops::Range;
+use core::slice::Iter;
 
 use approx::{AbsDiffEq, RelativeEq};
 #[cfg(feature = "serde")]

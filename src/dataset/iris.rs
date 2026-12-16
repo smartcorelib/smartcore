@@ -22,7 +22,7 @@ use crate::dataset::deserialize_data;
 #[must_use]
 pub fn load_dataset() -> Dataset<f32, u32> {
     let (x, y, num_samples, num_features): (Vec<f32>, Vec<u32>, usize, usize) =
-        match deserialize_data(std::include_bytes!("iris.xy")) {
+        match deserialize_data(core::include_bytes!("iris.xy")) {
             Err(why) => panic!("Can't deserialize iris.xy. {why}"),
             Ok((x, y, num_samples, num_features)) => (
                 x,

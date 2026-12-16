@@ -1,5 +1,5 @@
+use core::fmt::Debug;
 use rand::RngExt;
-use std::fmt::Debug;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};

@@ -30,7 +30,7 @@
 //! let nb = CategoricalNB::fit(&x, &y, Default::default()).unwrap();
 //! let y_hat = nb.predict(&x).unwrap();
 //! ```
-use std::fmt;
+use core::fmt;
 
 use num_traits::Unsigned;
 

@@ -38,8 +38,8 @@ use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
+use core::fmt::Debug;
 use num::complex::Complex;
-use std::fmt::Debug;
 
 #[derive(Debug, Clone)]
 /// Results of eigen decomposition

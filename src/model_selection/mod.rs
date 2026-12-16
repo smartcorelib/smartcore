@@ -105,8 +105,8 @@
 //! The function [cross_val_predict](./fn.cross_val_predict.html) has a similar interface to `cross_val_score`,
 //! but instead of test error it calculates predictions for all samples in the test set.
 
+use core::fmt::{Debug, Display};
 use rand::seq::SliceRandom;
-use std::fmt::{Debug, Display};
 
 #[allow(unused_imports)]
 use crate::api::{Predictor, SupervisedEstimator};

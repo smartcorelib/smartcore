@@ -34,7 +34,7 @@
 //! variable `y_hat` will hold predicted value
 //!
 //!
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};

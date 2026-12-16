@@ -33,9 +33,9 @@
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 #![expect(non_snake_case)]
 
-use std::cmp::Ordering;
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::cmp::Ordering;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;

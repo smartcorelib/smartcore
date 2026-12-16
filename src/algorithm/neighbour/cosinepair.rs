@@ -348,7 +348,7 @@ impl<'a, T: RealNumber + FloatNumber + FloatCore, M: Array2<T>> CosinePair<'a, T
             a.distance
                 .unwrap()
                 .partial_cmp(&b.distance.unwrap())
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .unwrap_or(core::cmp::Ordering::Equal)
         });
 
         // Take top k neighbors and convert to (distance, index) format
@@ -399,7 +399,7 @@ impl<'a, T: RealNumber + FloatNumber + FloatCore, M: Array2<T>> CosinePair<'a, T
             a.distance
                 .unwrap()
                 .partial_cmp(&b.distance.unwrap())
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .unwrap_or(core::cmp::Ordering::Equal)
         });
 
         // Take top k neighbors and convert to (distance, index) format
