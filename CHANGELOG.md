@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `linear`: `HuberRegressor` gets a `fit_with_weights` method (#560). Each sample has a non-negative weight that multiplies its part of the loss, as `sample_weight` in scikit-learn. Rows with weight 0 have no effect and can contain values that are not finite. `outliers` still has one value for each row. `fit` does not change.
 - `svm`: You can now use all four `Kernels` constructors and the `with_gamma`, `with_degree`, and `with_coef0` methods in constant expressions (#226).
 
 ### Changed
