@@ -37,7 +37,7 @@ Add to Cargo.toml:
 
 ```toml
 [dependencies]
-smartcore = "0.9.1"
+smartcore = "0.10.0"
 ```
 
 For the latest changes from the `main` branch:
@@ -55,7 +55,11 @@ Optional features (examples):
 
 Check Cargo.toml for available features and compatibility notes.
 
-## Breaking changes in 0.7.0
+## Compatibility in 0.10.0
+
+Integer distances now convert each input to `f64` before subtraction. Distinct integers above 2^53 can give a distance of zero. Trees trained with missing feature values can give different predictions. See [CHANGELOG.md](CHANGELOG.md) for details.
+
+### Feature change in 0.7.0
 
 > [!WARNING]
 > The `datasets` feature no longer enables `std_rand` (#416).
@@ -68,7 +72,7 @@ Check Cargo.toml for available features and compatibility notes.
 >
 > ```toml
 > [dependencies]
-> smartcore = { version = "0.9.1", features = ["datasets", "std_rand"] }
+> smartcore = { version = "0.10.0", features = ["datasets", "std_rand"] }
 > ```
 
 ## Quick start

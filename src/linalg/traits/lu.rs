@@ -54,10 +54,10 @@ pub struct LU<T: Number + RealNumber, M: Array2<T>> {
 
 impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
     pub(crate) fn new(LU: M, pivot: Vec<usize>, pivot_sign: i8) -> LU<T, M> {
-        let (_, n) = LU.shape();
+        let (m, n) = LU.shape();
 
         let mut singular = false;
-        for j in 0..n {
+        for j in 0..m.min(n) {
             if LU.get((j, j)) == &T::zero() {
                 singular = true;
                 break;
@@ -111,10 +111,10 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
 
     /// Pivot vector
     pub fn pivot(&self) -> M {
-        let (_, n) = self.LU.shape();
-        let mut piv = M::zeros(n, n);
+        let m = self.pivot.len();
+        let mut piv = M::zeros(m, m);
 
-        for (i, &pivot) in self.pivot[..n].iter().enumerate() {
+        for (i, &pivot) in self.pivot.iter().enumerate() {
             piv.set((i, pivot), T::one());
         }
 
@@ -152,6 +152,12 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
             ));
         }
 
+        if m != n {
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!("Matrix is not square: {m}x{n}"),
+            ));
+        }
         if self.singular {
             return Err(Failed::because(
                 FailedError::SolutionFailed,
@@ -304,7 +310,19 @@ mod tests {
     )]
     #[test]
     fn inverse_non_square_returns_error() {
+        let wide = DenseMatrix::from_2d_array(&[&[1., 2.]]).unwrap();
+        let lu = wide.lu().unwrap();
+        assert_eq!(
+            lu.inverse().unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
+        assert_eq!(lu.pivot(), DenseMatrix::eye(1));
         let a = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+        let b = DenseMatrix::eye(3);
+        assert_eq!(
+            a.clone().lu_solve_mut(b).unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
         let err = a.lu().unwrap().inverse().unwrap_err();
         assert_eq!(err.error(), FailedError::SolutionFailed);
     }

@@ -8,18 +8,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.0] - 2026-12-16
 
+### Added
+- `HuberRegressor::fit_with_weights` accepts a weight for each training sample (#585).
+- SVM kernel constructors and parameter setters can be used in constant expressions (#587).
+
 ### Changed
-- `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
+- Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
+- The optional `lazymatrix` dependency now uses version 0.12 (#586).
+- `LU::pivot` returns a square row permutation matrix for rectangular inputs. LU solve rejects rectangular coefficient matrices.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
 - `metrics`: the `Euclidian`, `Manhattan`, `Minkowski` and `Mahalanobis` distances convert each value to `f64` before they subtract. Before this change, integer inputs could overflow, for example `u8` pixel values in `KNNClassifier`, which panics when overflow checks are on. For `f32` inputs, the distances can change in the last bits, and integers above 2^53 lose precision in the conversion (#589).
 - `serde`: a parameter struct that is deserialized from data without a field gets the value of that field from `Default::default()`. Before this change, it got the default of the field type (for example `k = 0` in `KMeansParameters`). The KNN and DBSCAN parameters, which have `Default` only for `Euclidian` (#174), and the `BernoulliNB` and `LogisticRegressionSearchParameters` structs, whose `Default` needs more bounds than the struct has, do not change (#175).
+- `tree`, `ensemble`: the tree splitters sort `NaN` last and route it to the false branch during training and prediction (#593). The random splitter accepts finite endpoints even when their difference overflows.
+
+## [0.9.1] - 2026-12-16
+
+### Changed
+- `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
+
+### Fixed
 - `svm`: support vectors retain every feature of the training row (#576).
 - `ci`: release benchmarks run with the corrected workflow (#574).
 - `metrics`: `R2` accumulates sums and squared differences in `f64` (#569), preventing integer target mean truncation and overflow, improving accuracy slightly for `f32` inputs, and returning `NaN` for infinite (`inf`/`-inf`) `y_true` values.
 - `linalg`: `Array::is_empty` for `Vec`, slices, `VecView` and `VecMutView` returns `true` only when the array has no elements. Before this change, it returned the opposite value: `false` for an empty array and `true` for an array with elements.
-- `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) now sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#486). Training and `predict` now agree and always route `NaN` values to the false branch without panicking.
 
 ## [0.9.0] - 2026-12-12
 

@@ -837,7 +837,12 @@ impl<TX: Number + PartialOrd, TY: Number, X: Array2<TX>, Y: Array1<TY>, Out: Lea
         // Compute the split range in f64 from finite values only, so non-finite values or
         // values that differ in TX but are equal in f64 do not panic in rng.random_range.
         let split_value = if min_val < max_val {
-            rng.random_range(min_val..max_val)
+            if (max_val - min_val).is_finite() {
+                rng.random_range(min_val..max_val)
+            } else {
+                // Halve the endpoints so the sampling interval has a finite width.
+                rng.random_range((min_val * 0.5)..(max_val * 0.5)) * 2.0
+            }
         } else if has_nan && min_val.is_finite() {
             min_val
         } else {
@@ -1773,6 +1778,21 @@ mod tests {
 
         let y_hat = predict(&tree, &x);
         assert_eq!(y_hat, vec![5.0, 5.0]);
+    }
+
+    #[test]
+    fn random_split_accepts_full_finite_range() {
+        let x = DenseMatrix::from_2d_array(&[&[-f64::MAX], &[f64::MAX]]).unwrap();
+        let y = vec![0.0, 10.0];
+        let tree = BaseTree::fit_inner(
+            &x,
+            &y,
+            None,
+            &MSECriterion,
+            split_value_parameters(Splitter::Random),
+        )
+        .unwrap();
+        assert_eq!(predict(&tree, &x), y);
     }
 
     #[test]
