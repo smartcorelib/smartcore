@@ -73,31 +73,24 @@ use crate::tree::decision_tree_classifier::SplitCriterion;
 /// Parameters of the Random Forest algorithm.
 /// Some parameters here are passed directly into base estimator.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct RandomForestClassifierParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Split criteria to use when building a tree. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub criterion: SplitCriterion,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Tree max depth. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub max_depth: Option<u16>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to be at a leaf node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_leaf: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to split an internal node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_split: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The number of trees in the forest. This value must be at least 1 when you call `fit`.
     pub n_trees: u16,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of features to test at each split. See [`MaxFeatures`].
     pub m: MaxFeatures,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Whether to keep the out-of-bag (OOB) predictions of the training data. `predict_oob` needs this.
     pub oob_score: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Seed used for bootstrap sampling and feature selection for each tree. With None, a seed is chosen at fit time (from OS entropy with std_rand).
     pub seed: Option<u64>,
 }
@@ -210,31 +203,24 @@ impl<TX: Number + FloatNumber + PartialOrd, TY: Number + Ord, X: Array2<TX>, Y: 
 
 /// RandomForestClassifier grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct RandomForestClassifierSearchParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Split criteria to use when building a tree. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub criterion: Vec<SplitCriterion>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Tree max depth. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub max_depth: Vec<Option<u16>>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to be at a leaf node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_leaf: Vec<usize>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to split an internal node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_split: Vec<usize>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The number of trees in the forest.
     pub n_trees: Vec<u16>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of random sample of predictors to use as split candidates.
     pub m: Vec<MaxFeatures>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Whether to keep the out-of-bag (OOB) predictions of the training data. `predict_oob` needs this.
     pub oob_score: Vec<bool>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Seed used for bootstrap sampling and feature selection for each tree. With None, a seed is chosen at fit time (from OS entropy with std_rand).
     pub seed: Vec<Option<u64>>,
 }

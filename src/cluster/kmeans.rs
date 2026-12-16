@@ -107,17 +107,15 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> PartialEq for KMeans<
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 /// K-Means clustering algorithm parameters
 #[must_use]
 pub struct KMeansParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of clusters.
     pub k: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Maximum number of iterations of the k-means algorithm for a single run.
     pub max_iter: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Determines random number generation for centroid initialization.
     /// Use an int to make the randomness deterministic
     pub seed: Option<u64>,
@@ -148,16 +146,14 @@ impl Default for KMeansParameters {
 
 /// KMeans grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct KMeansSearchParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of clusters.
     pub k: Vec<usize>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Maximum number of iterations of the k-means algorithm for a single run.
     pub max_iter: Vec<usize>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Determines random number generation for centroid initialization.
     /// Use an int to make the randomness deterministic
     pub seed: Vec<Option<u64>>,
@@ -546,5 +542,21 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&kmeans).unwrap()).unwrap();
 
         assert_eq!(kmeans, deserialized_kmeans);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn serde_missing_fields() {
+        let params: KMeansParameters = serde_json::from_str("{}").unwrap();
+        assert_eq!(params.k, 2);
+        assert_eq!(params.max_iter, 100);
+
+        let search: KMeansSearchParameters = serde_json::from_str("{}").unwrap();
+        assert_eq!(search.k, vec![2]);
+        assert_eq!(search.max_iter, vec![100]);
     }
 }
