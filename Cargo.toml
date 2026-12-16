@@ -56,7 +56,7 @@ std = ["ndarray?/std"]
 
 # Enable serde Serialize/Deserialize for models and related types.
 # The `readers` module needs both `serde` and `std`.
-# Also enables typetag on non-wasm targets for trait object serialization.
+# Also enables typetag on non-wasm targets when `std` is enabled for trait object serialization.
 serde = ["dep:serde", "dep:typetag"]
 
 # Optional bindings for the ndarray crate (DenseMatrix <-> ndarray).

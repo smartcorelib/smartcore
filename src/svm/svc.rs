@@ -298,7 +298,7 @@ pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX
     pub tol: TX,
     /// The kernel function.
     #[cfg_attr(
-        all(feature = "serde", target_arch = "wasm32"),
+        all(feature = "serde", any(target_arch = "wasm32", not(feature = "std"))),
         serde(skip_serializing, skip_deserializing)
     )]
     pub kernel: Option<Box<dyn Kernel>>,
@@ -1412,7 +1412,7 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "serde", feature = "std", not(target_arch = "wasm32")))]
     fn svc_serde() {
         let x = DenseMatrix::from_2d_array(&[
             &[5.1, 3.5, 1.4, 0.2],
@@ -1544,5 +1544,18 @@ mod tests {
             .map(|e| e.to_i32().unwrap())
             .collect();
         assert_eq!(y_hat, y, "feature 12 was dropped from the support vectors");
+    }
+
+    #[test]
+    #[cfg(all(feature = "serde", not(feature = "std")))]
+    fn svc_parameters_serde_without_std_skips_kernel() {
+        let params: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            SVCParameters::default().with_c(2.5).with_tol(1e-4);
+        let json = serde_json::to_string(&params).unwrap();
+        let restored: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.c, 2.5);
+        assert_eq!(restored.tol, 1e-4);
+        assert!(restored.kernel.is_none());
     }
 }

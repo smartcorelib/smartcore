@@ -753,4 +753,18 @@ mod tests {
         assert_eq!(y_hat.len(), 1);
         assert!(y_hat[0].is_finite());
     }
+
+    #[test]
+    #[cfg(all(feature = "serde", not(feature = "std")))]
+    fn svr_parameters_serde_without_std_preserves_kernel() {
+        let params: SVRParameters<f64> = SVRParameters::default()
+            .with_c(2.5)
+            .with_tol(1e-4)
+            .with_kernel(Kernels::rbf().with_gamma(0.7));
+        let json = serde_json::to_string(&params).unwrap();
+        let restored: SVRParameters<f64> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.c, 2.5);
+        assert_eq!(restored.tol, 1e-4);
+        assert_eq!(restored.kernel, Some(Kernels::rbf().with_gamma(0.7)));
+    }
 }
