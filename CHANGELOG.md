@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `naive_bayes`: `Display` for the naive Bayes classifiers and distributions prints a bounded `debug_struct` summary (class-level fields and parameter array shapes, supporting `{:#}`, with no trailing newline) and leaves full parameter arrays to `Debug` (#225). Fixes panics when formatting unfitted models or `BernoulliNB` with `binarize: None`.
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
 
 ### Fixed
