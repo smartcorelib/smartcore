@@ -387,6 +387,20 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn knn_fit_predict_u8() {
+        let x =
+            DenseMatrix::from_2d_array(&[&[0u8, 10], &[5, 12], &[200, 250], &[210, 240]]).unwrap();
+        let y = vec![0i32, 0, 1, 1];
+        let knn = KNNClassifier::fit(&x, &y, Default::default()).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[20u8, 0], &[220, 230]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![0, 1]);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn knn_fit_predict() {
         let x =
             DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.], &[7., 8.], &[9., 10.]])

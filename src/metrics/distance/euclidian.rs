@@ -58,8 +58,8 @@ impl<T: Number> Euclidian<T> {
             .iterator(0)
             .zip(y.iterator(0))
             .map(|(&a, &b)| {
-                let r = a - b;
-                (r * r).to_f64().unwrap()
+                let r = a.to_f64().unwrap() - b.to_f64().unwrap();
+                r * r
             })
             .sum();
 
@@ -140,5 +140,18 @@ mod tests {
                 "triangle inequality violated: d(a,c)={}, d(a,b)+d(b,c)={}",
                 d_ac, d_ab + d_bc);
         });
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn euclidian_distance_integers() {
+        let d: f64 = Euclidian::new().distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - 500f64.sqrt()).abs() < 1e-8);
+
+        let d: f64 = Euclidian::new().distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - 80000f64.sqrt()).abs() < 1e-8);
     }
 }

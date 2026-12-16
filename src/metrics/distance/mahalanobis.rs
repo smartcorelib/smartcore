@@ -118,7 +118,7 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Mahalanobis<T, DenseMatrix<f64
         let z: Vec<f64> = x
             .iterator(0)
             .zip(y.iterator(0))
-            .map(|(&a, &b)| (a - b).to_f64().unwrap())
+            .map(|(&a, &b)| a.to_f64().unwrap() - b.to_f64().unwrap())
             .collect();
 
         // np.dot(np.dot((a-b),VI),(a-b).T)
@@ -162,5 +162,25 @@ mod tests {
         let md: f64 = mahalanobis.distance(&a, &b);
 
         assert!((md - 5.33).abs() < 1e-2);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn mahalanobis_distance_integers() {
+        let cov = DenseMatrix::from_2d_array(&[&[2., 0.5], &[0.5, 1.]]).unwrap();
+        let expected = |a: Vec<f64>, b: Vec<f64>| {
+            Mahalanobis::<f64, DenseMatrix<f64>>::new_from_covariance(&cov).distance(&a, &b)
+        };
+
+        let d: f64 = Mahalanobis::<u8, DenseMatrix<f64>>::new_from_covariance(&cov)
+            .distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - expected(vec![0., 10.], vec![20., 0.])).abs() < 1e-8);
+
+        let d: f64 = Mahalanobis::<i8, DenseMatrix<f64>>::new_from_covariance(&cov)
+            .distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - expected(vec![-100., 100.], vec![100., -100.])).abs() < 1e-8);
     }
 }

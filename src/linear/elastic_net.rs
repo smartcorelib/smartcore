@@ -74,30 +74,25 @@ use crate::linear::sample_weight::{WeightedRows, checked_from_iterator, conversi
 
 /// Elastic net parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct ElasticNetParameters {
     #[cfg(feature = "lazy-normalization")]
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Borrow the design matrix instead of storing its normalized values.
     /// This reduces memory use but can increase fit time. The default is false.
     /// This option does not change whether normalization is applied.
     pub lazy_normalization: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Regularization parameter.
     pub alpha: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The elastic net mixing parameter, with 0 <= l1_ratio <= 1.
     /// For l1_ratio = 0 the penalty is an L2 penalty.
     /// For l1_ratio = 1 it is an L1 penalty. For 0 < l1_ratio < 1, the penalty is a combination of L1 and L2.
     pub l1_ratio: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
     pub normalize: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
     pub tol: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The maximum number of iterations
     pub max_iter: usize,
 }
@@ -176,31 +171,26 @@ impl Default for ElasticNetParameters {
 
 /// ElasticNet grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct ElasticNetSearchParameters {
     #[cfg(feature = "lazy-normalization")]
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Borrow the design matrix instead of storing its normalized values.
     /// This reduces memory use but can increase fit time. The default is false.
     /// This setting applies to all parameter combinations in the search.
     /// This option does not change whether normalization is applied.
     pub lazy_normalization: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Regularization parameter.
     pub alpha: Vec<f64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The elastic net mixing parameter, with 0 <= l1_ratio <= 1.
     /// For l1_ratio = 0 the penalty is an L2 penalty.
     /// For l1_ratio = 1 it is an L1 penalty. For 0 < l1_ratio < 1, the penalty is a combination of L1 and L2.
     pub l1_ratio: Vec<f64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If True, the regressors X will be normalized before regression by subtracting the mean and dividing by the standard deviation.
     pub normalize: Vec<bool>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
     pub tol: Vec<f64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The maximum number of iterations
     pub max_iter: Vec<usize>,
 }
