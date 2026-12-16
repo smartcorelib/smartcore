@@ -29,7 +29,9 @@ use num_traits::Unsigned;
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
-use crate::naive_bayes::{BaseNaiveBayes, NBDistribution};
+use crate::naive_bayes::{
+    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape2D,
+};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 #[cfg(feature = "serde")]
@@ -51,15 +53,15 @@ struct GaussianNBDistribution<T: Number> {
     theta: Vec<Vec<f64>>,
 }
 
-impl<T: Number + Ord + Unsigned> fmt::Display for GaussianNBDistribution<T> {
+impl<T: Number> fmt::Display for GaussianNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "GaussianNBDistribution: class_count: {:?}",
-            self.class_count
-        )?;
-        writeln!(f, "class_labels: {:?}", self.class_labels)?;
-        Ok(())
+        f.debug_struct("GaussianNBDistribution")
+            .field("class_labels", &InlineDebug(&self.class_labels))
+            .field("class_count", &InlineDebug(&self.class_count))
+            .field("class_priors", &InlineDebug(&self.class_priors))
+            .field("var", &Shape2D::from_rows(&self.var))
+            .field("theta", &Shape2D::from_rows(&self.theta))
+            .finish()
     }
 }
 
@@ -270,12 +272,20 @@ pub struct GaussianNB<
     inner: Option<BaseNaiveBayes<TX, TY, X, Y, GaussianNBDistribution<TY>>>,
 }
 
+/// Formats a compact, class-bounded summary of the model (class labels, counts,
+/// priors, and parameter array shapes) without a trailing newline. Supports `{:#}`
+/// for indented multi-line output; use `Debug` (`{:?}` / `{:#?}`) to inspect full
+/// parameter arrays.
 impl<TX: Number + RealNumber, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Array1<TY>>
     fmt::Display for GaussianNB<TX, TY, X, Y>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "GaussianNB:\ninner: {:?}", self.inner.as_ref().unwrap())?;
-        Ok(())
+        let mut s = f.debug_struct("GaussianNB");
+        match self.inner.as_ref() {
+            Some(inner) => s.field("inner", &DisplayAsDebug(inner)),
+            None => s.field("inner", &NoneToken),
+        };
+        s.finish()
     }
 }
 
@@ -486,5 +496,46 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_shows_distribution_summary() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[-1., -1.],
+            &[-2., -1.],
+            &[-3., -2.],
+            &[1., 1.],
+            &[2., 1.],
+            &[3., 2.],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![1, 1, 1, 2, 2, 2];
+        let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
+
+        assert_eq!(
+            gnb.to_string(),
+            "GaussianNB { inner: GaussianNBDistribution { class_labels: [1, 2], class_count: [3, 3], class_priors: [0.5, 0.5], var: [2 x 2], theta: [2 x 2] } }"
+        );
+        assert_eq!(
+            format!("{gnb:#}"),
+            concat!(
+                "GaussianNB {\n",
+                "    inner: GaussianNBDistribution {\n",
+                "        class_labels: [1, 2],\n",
+                "        class_count: [3, 3],\n",
+                "        class_priors: [0.5, 0.5],\n",
+                "        var: [2 x 2],\n",
+                "        theta: [2 x 2],\n",
+                "    },\n",
+                "}"
+            )
+        );
+
+        let unfitted: GaussianNB<f64, u32, DenseMatrix<f64>, Vec<u32>> = GaussianNB::new();
+        assert_eq!(unfitted.to_string(), "GaussianNB { inner: None }");
     }
 }
