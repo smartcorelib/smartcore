@@ -41,29 +41,24 @@ use crate::numbers::realnum::RealNumber;
 
 /// Lasso regression parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct LassoParameters {
     #[cfg(feature = "lazy-normalization")]
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Borrow the design matrix instead of storing its normalized values.
     /// This reduces memory use but can increase fit time. The default is false.
     /// This option does not change whether normalization is applied.
     pub lazy_normalization: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Controls the strength of the penalty to the loss function.
     pub alpha: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If true, scale each regressor by its standard deviation before regression.
     /// Center each regressor only when `fit_intercept` is true.
     pub normalize: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
     pub tol: f64,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The maximum number of iterations
     pub max_iter: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If false, force the intercept parameter (beta_0) to be zero.
     pub fit_intercept: bool,
 }
@@ -181,30 +176,25 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Pre
 
 /// Lasso grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct LassoSearchParameters {
     #[cfg(feature = "lazy-normalization")]
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Borrow the design matrix instead of storing its normalized values.
     /// This reduces memory use but can increase fit time. The default is false.
     /// This setting applies to all parameter combinations in the search.
     /// This option does not change whether normalization is applied.
     pub lazy_normalization: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Controls the strength of the penalty to the loss function.
     pub alpha: Vec<f64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If true the regressors X will be normalized before regression
     /// by subtracting the mean and dividing by the standard deviation.
     pub normalize: Vec<bool>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The tolerance for the optimization
     pub tol: Vec<f64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The maximum number of iterations
     pub max_iter: Vec<usize>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// If false, force the intercept parameter (beta_0) to be zero.
     pub fit_intercept: Vec<bool>,
 }

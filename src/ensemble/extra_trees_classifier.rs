@@ -97,35 +97,27 @@ use crate::tree::decision_tree_classifier::SplitCriterion;
 /// Parameters of the Extra Trees Classifier.
 /// Some parameters here are passed directly into base estimator.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct ExtraTreesClassifierParameters {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Split criteria to use when building a tree. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub criterion: SplitCriterion,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Tree max depth. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub max_depth: Option<u16>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to be at a leaf node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_leaf: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The minimum number of samples required to split an internal node. See [Decision Tree Classifier](../../tree/decision_tree_classifier/index.html)
     pub min_samples_split: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// The number of trees in the forest. This value must be at least 1 when you call `fit`.
     pub n_trees: usize,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Number of features to test at each split. See [`MaxFeatures`].
     pub m: MaxFeatures,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Whether to keep the out-of-bag (OOB) predictions of the training data. `predict_oob` needs this.
     /// Set `bootstrap` to `true` too, otherwise `fit` returns an error.
     pub oob_score: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Seed used for feature selection and for the random split points of each tree. With `None`, a seed is chosen at fit time (from OS entropy with `std_rand`).
     pub seed: Option<u64>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Whether to use bootstrap samples to build trees. If `false`, each tree uses the whole dataset.
     /// This is required for OOB prediction.
     pub bootstrap: bool,
