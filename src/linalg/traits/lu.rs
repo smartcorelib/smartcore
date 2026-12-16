@@ -73,9 +73,11 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         }
     }
 
-    /// Get lower triangular matrix
+    /// Get lower triangular matrix. For a rectangular input with `m` rows, `n`
+    /// columns and `k = min(m, n)`, the result has `m` rows and `k` columns.
     pub fn L(&self) -> M {
         let (n_rows, n_cols) = self.LU.shape();
+        let n_cols = n_rows.min(n_cols);
         let mut L = M::zeros(n_rows, n_cols);
 
         for i in 0..n_rows {
@@ -91,9 +93,11 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         L
     }
 
-    /// Get upper triangular matrix
+    /// Get upper triangular matrix. For a rectangular input with `m` rows, `n`
+    /// columns and `k = min(m, n)`, the result has `k` rows and `n` columns.
     pub fn U(&self) -> M {
         let (n_rows, n_cols) = self.LU.shape();
+        let n_rows = n_rows.min(n_cols);
         let mut U = M::zeros(n_rows, n_cols);
 
         for i in 0..n_rows {
@@ -302,6 +306,25 @@ mod tests {
                 .unwrap();
         let a_inv = a.lu().and_then(|lu| lu.inverse()).unwrap();
         assert!(relative_eq!(a_inv, expected, epsilon = 1e-4));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lu_rectangular_factors_multiply() {
+        // For a rectangular input, L is m x k and U is k x n, with k = min(m, n),
+        // so L * U can be formed and equals P * A. Both inputs need a row swap.
+        let wide = DenseMatrix::from_2d_array(&[&[1., 2., 3.], &[4., 5., 6.]]).unwrap();
+        let tall = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+
+        for a in [wide, tall] {
+            let lu = a.lu().unwrap();
+            let product = lu.L().matmul(&lu.U());
+            let permuted = lu.pivot().matmul(&a);
+            assert!(relative_eq!(product, permuted, epsilon = 1e-10));
+        }
     }
 
     #[cfg_attr(

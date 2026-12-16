@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
 - The optional `lazymatrix` dependency now uses version 0.12 (#586).
-- `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before.
+- `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before. `LU::L` returns an `m x k` matrix and `LU::U` a `k x n` matrix, with `k` the smaller of the row and column count, so `L * U` can be formed and equals `P * A` for a rectangular input. Before this change, both returned the shape of the input.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
