@@ -248,7 +248,9 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
     /// Predict the target for the provided data.
     /// * `x` - data of shape NxM where N is number of data points to estimate and M is number of features.
     ///
-    /// Returns a vector of size N with estimates.
+    /// Returns a vector of size N with estimates. Each estimate is the weighted mean of the
+    /// neighbours' targets, computed in `f64` and converted to `TY`, so for integer targets it is
+    /// truncated toward zero.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
         match &self.knn_algorithm {
             Some(_) => {
@@ -333,6 +335,22 @@ mod tests {
         let knn = KNNRegressor::fit(&x, &y, KNNRegressorParameters::default().with_k(3)).unwrap();
         let x_test = DenseMatrix::from_2d_array(&[&[2.]]).unwrap();
         assert_eq!(knn.predict(&x_test).unwrap(), vec![30]);
+
+        // The mean of 30, 40 and 51 is 40.33, truncated to 40.
+        let y: Vec<i32> = vec![10, 20, 30, 40, 51];
+        let knn = KNNRegressor::fit(&x, &y, KNNRegressorParameters::default().with_k(3)).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[3.]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![40]);
+
+        // Distance weights: an exact match takes its own target, and at 1.4 the weights
+        // 1 / 0.4, 1 / 0.6 and 1 / 1.4 give 21.95, truncated to 21.
+        let y: Vec<i32> = vec![10, 20, 30, 40, 50];
+        let params = KNNRegressorParameters::default()
+            .with_k(3)
+            .with_weight(KNNWeightFunction::Distance);
+        let knn = KNNRegressor::fit(&x, &y, params).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[2.], &[1.4]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![30, 21]);
     }
 
     #[cfg_attr(
