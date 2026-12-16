@@ -61,7 +61,7 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Minkowski<T> {
         let dist: f64 = x
             .iterator(0)
             .zip(y.iterator(0))
-            .map(|(&a, &b)| (a - b).to_f64().unwrap().abs().powf(p_t))
+            .map(|(&a, &b)| (a.to_f64().unwrap() - b.to_f64().unwrap()).abs().powf(p_t))
             .sum();
 
         dist.powf(1f64 / p_t)
@@ -97,5 +97,18 @@ mod tests {
         let b = vec![4., 5., 6.];
 
         let _: f64 = Minkowski::new(0).distance(&a, &b);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn minkowski_distance_integers() {
+        let d: f64 = Minkowski::new(3).distance(&vec![0u8, 10], &vec![20u8, 0]);
+        assert!((d - 9000f64.powf(1.0 / 3.0)).abs() < 1e-8);
+
+        let d: f64 = Minkowski::new(3).distance(&vec![-100i8, 100], &vec![100i8, -100]);
+        assert!((d - 16000000f64.powf(1.0 / 3.0)).abs() < 1e-8);
     }
 }
