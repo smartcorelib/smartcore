@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
 
 ### Fixed
+- `metrics`: the `Euclidian`, `Manhattan`, `Minkowski` and `Mahalanobis` distances convert each value to `f64` before they subtract. Before this change, integer inputs could overflow, for example `u8` pixel values in `KNNClassifier`, which panics when overflow checks are on. For `f32` inputs, the distances can change in the last bits, and integers above 2^53 lose precision in the conversion (#589).
 - `serde`: a parameter struct that is deserialized from data without a field gets the value of that field from `Default::default()`. Before this change, it got the default of the field type (for example `k = 0` in `KMeansParameters`). The KNN and DBSCAN parameters, which have `Default` only for `Euclidian` (#174), and the `BernoulliNB` and `LogisticRegressionSearchParameters` structs, whose `Default` needs more bounds than the struct has, do not change (#175).
 - `svm`: support vectors retain every feature of the training row (#576).
 - `ci`: release benchmarks run with the corrected workflow (#574).
