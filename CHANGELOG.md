@@ -6,15 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- `linear`: `HuberRegressor` gets a `fit_with_weights` method (#560). Each sample has a non-negative weight that multiplies its part of the loss, as `sample_weight` in scikit-learn. Rows with weight 0 have no effect and can contain values that are not finite. `outliers` still has one value for each row. `fit` does not change.
-- `svm`: You can now use all four `Kernels` constructors and the `with_gamma`, `with_degree`, and `with_coef0` methods in constant expressions (#226).
+## [0.9.1] - 2026-12-16
 
 ### Changed
-- `naive_bayes`: `Display` for the naive Bayes classifiers and distributions prints a bounded `debug_struct` summary (class-level fields and parameter array shapes, supporting `{:#}`, with no trailing newline) and leaves full parameter arrays to `Debug` (#225). Fixes panics when formatting unfitted models or `BernoulliNB` with `binarize: None`.
 - `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
 
 ### Fixed
+- `svm`: support vectors retain every feature of the training row (#576).
+- `ci`: release benchmarks run with the corrected workflow (#574).
 - `metrics`: `R2` accumulates sums and squared differences in `f64` (#569), preventing integer target mean truncation and overflow, improving accuracy slightly for `f32` inputs, and returning `NaN` for infinite (`inf`/`-inf`) `y_true` values.
 - `linalg`: `Array::is_empty` for `Vec`, slices, `VecView` and `VecMutView` returns `true` only when the array has no elements. Before this change, it returned the opposite value: `false` for an empty array and `true` for an array with elements.
 
