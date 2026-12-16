@@ -40,7 +40,9 @@ use num_traits::Unsigned;
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::Failed;
 use crate::linalg::basic::arrays::{Array1, Array2, ArrayView1};
-use crate::naive_bayes::{BaseNaiveBayes, NBDistribution};
+use crate::naive_bayes::{
+    BaseNaiveBayes, DisplayAsDebug, InlineDebug, NBDistribution, NoneToken, Shape2D,
+};
 use crate::numbers::basenum::Number;
 
 #[cfg(feature = "serde")]
@@ -64,15 +66,20 @@ struct BernoulliNBDistribution<T: Number + Ord + Unsigned> {
     n_features: usize,
 }
 
+// `BernoulliNBDistribution` is declared with these bounds, so `Display` repeats them.
 impl<T: Number + Ord + Unsigned> fmt::Display for BernoulliNBDistribution<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "BernoulliNBDistribution: n_features: {:?}",
-            self.n_features
-        )?;
-        writeln!(f, "class_labels: {:?}", self.class_labels)?;
-        Ok(())
+        f.debug_struct("BernoulliNBDistribution")
+            .field("class_labels", &InlineDebug(&self.class_labels))
+            .field("class_count", &InlineDebug(&self.class_count))
+            .field("class_priors", &InlineDebug(&self.class_priors))
+            .field("n_features", &self.n_features)
+            .field(
+                "feature_log_prob",
+                &Shape2D::from_rows(&self.feature_log_prob),
+            )
+            .field("feature_count", &Shape2D::from_rows(&self.feature_count))
+            .finish()
     }
 }
 
@@ -364,17 +371,24 @@ pub struct BernoulliNB<
     binarize: Option<TX>,
 }
 
+/// Formats a compact, class-bounded summary of the model (class labels, counts,
+/// priors, `n_features`, parameter array shapes, and `binarize`) without a
+/// trailing newline. Supports `{:#}` for indented multi-line output; use `Debug`
+/// (`{:?}` / `{:#?}`) to inspect full parameter arrays.
 impl<TX: Number + PartialOrd, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Array1<TY>>
     fmt::Display for BernoulliNB<TX, TY, X, Y>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "BernoulliNB:\ninner: {:?}\nbinarize: {:?}",
-            self.inner.as_ref().unwrap(),
-            self.binarize.as_ref().unwrap()
-        )?;
-        Ok(())
+        let mut s = f.debug_struct("BernoulliNB");
+        match self.inner.as_ref() {
+            Some(inner) => s.field("inner", &DisplayAsDebug(inner)),
+            None => s.field("inner", &NoneToken),
+        };
+        match self.binarize.as_ref() {
+            Some(value) => s.field("binarize", &DisplayAsDebug(value)),
+            None => s.field("binarize", &NoneToken),
+        };
+        s.finish()
     }
 }
 
@@ -677,5 +691,56 @@ mod tests {
         assert!(yhat.is_err());
         let msg = "'fit' should be called before calling 'predict'";
         assert_eq!(yhat.err(), Some(Failed::predict(msg)));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_shows_distribution_summary() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+            &[0.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            &[0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+            &[0.0, 1.0, 1.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1];
+        let bnb = BernoulliNB::fit(&x, &y, Default::default()).unwrap();
+
+        assert_eq!(
+            bnb.to_string(),
+            "BernoulliNB { inner: BernoulliNBDistribution { class_labels: [0, 1], class_count: [3, 1], class_priors: [0.75, 0.25], n_features: 6, feature_log_prob: [2 x 6], feature_count: [2 x 6] }, binarize: 0 }"
+        );
+        assert_eq!(
+            format!("{bnb:#}"),
+            concat!(
+                "BernoulliNB {\n",
+                "    inner: BernoulliNBDistribution {\n",
+                "        class_labels: [0, 1],\n",
+                "        class_count: [3, 1],\n",
+                "        class_priors: [0.75, 0.25],\n",
+                "        n_features: 6,\n",
+                "        feature_log_prob: [2 x 6],\n",
+                "        feature_count: [2 x 6],\n",
+                "    },\n",
+                "    binarize: 0,\n",
+                "}"
+            )
+        );
+
+        let bnb_bin =
+            BernoulliNB::fit(&x, &y, BernoulliNBParameters::default().with_binarize(0.5)).unwrap();
+        assert_eq!(
+            bnb_bin.to_string(),
+            "BernoulliNB { inner: BernoulliNBDistribution { class_labels: [0, 1], class_count: [3, 1], class_priors: [0.75, 0.25], n_features: 6, feature_log_prob: [2 x 6], feature_count: [2 x 6] }, binarize: 0.5 }"
+        );
+
+        let unfitted: BernoulliNB<f64, u32, DenseMatrix<f64>, Vec<u32>> = BernoulliNB::new();
+        assert_eq!(
+            unfitted.to_string(),
+            "BernoulliNB { inner: None, binarize: None }"
+        );
     }
 }
