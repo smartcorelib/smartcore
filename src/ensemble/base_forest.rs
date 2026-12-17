@@ -307,7 +307,8 @@ impl<
     }
 }
 
-/// Mean of the tree predictions for each row of `x`.
+/// Mean of the tree predictions for each row of `x`, accumulated in `f64` and
+/// converted once to `TY`.
 pub(crate) fn predict_mean<TX, TY, X, Y>(
     forest: &BaseForest<TX, TY, X, Y, f64>,
     x: &X,
@@ -319,18 +320,21 @@ where
     Y: Array1<TY>,
 {
     let (n, _) = x.shape();
-    let mut result = Y::zeros(n);
-    let num_trees = TY::from_usize(forest.trees().len()).unwrap();
+    let mut sums = vec![0.0_f64; n];
+    let num_trees = forest.trees().len() as f64;
 
     for tree in forest.trees() {
-        for row in 0..n {
-            result.add_element_mut(
-                row,
-                TY::from_f64(*tree.leaf_output_for_row(x, row)).unwrap(),
-            );
+        for (row, sum) in sums.iter_mut().enumerate() {
+            *sum += *tree.leaf_output_for_row(x, row);
         }
     }
-    result.div_scalar_mut(num_trees);
+
+    let mut result = Y::zeros(n);
+    for (row, sum) in sums.into_iter().enumerate() {
+        let value = TY::from_f64(sum / num_trees)
+            .ok_or_else(|| Failed::predict("the prediction does not fit the target type"))?;
+        result.set(row, value);
+    }
     Ok(result)
 }
 
