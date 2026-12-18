@@ -274,11 +274,14 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
 
     fn predict_for_row(&self, row: &Vec<TX>) -> Result<TY, Failed> {
         let search_result = self.knn_algorithm().find(row, self.k.unwrap())?;
+
         let weights = self
             .weight()
             .calc_weights(search_result.iter().map(|v| v.1).collect());
         let w_sum: f64 = weights.iter().copied().sum();
 
+        // Convert only the final mean to TY. Integer targets would truncate
+        // each normalised weight below one to zero.
         let sum: f64 = search_result
             .iter()
             .zip(weights.iter())
