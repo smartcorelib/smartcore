@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `HuberRegressor::fit_with_weights` accepts a weight for each training sample (#585).
 - SVM kernel constructors and parameter setters can be used in constant expressions (#587).
+- `dataset`: `Display` for `Dataset` prints a bounded `debug_struct` summary (`num_samples`, `num_features`, `feature_names`, `target_names`, and `description`, supporting `{:#}` with no trailing newline) and leaves the `data` and `target` vectors to `Debug` (#77).
 
 ### Changed
 - Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
