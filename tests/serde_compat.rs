@@ -126,11 +126,23 @@ fn load_v0_9_standard_scaler() {
         serde_json::from_str(include_str!("fixtures/serde_v0_9/standard_scaler.json")).unwrap();
     let scaled = scaler.transform(&regression_x()).unwrap();
     assert_eq!(scaled.shape(), (6, 2));
-    let mean_col0: f64 = (0..6).map(|r| *scaled.get((r, 0))).sum::<f64>() / 6.0;
-    assert!(
-        mean_col0.abs() < 1e-6,
-        "expected zero mean, got {mean_col0}"
-    );
+    let expected = [
+        [-1.4638501094227998, -0.8783100656536799],
+        [-0.8783100656536799, -1.4638501094227998],
+        [-0.29277002188455997, 0.29277002188455997],
+        [0.29277002188455997, -0.29277002188455997],
+        [0.8783100656536799, 1.4638501094227998],
+        [1.4638501094227998, 0.8783100656536799],
+    ];
+    for (r, row) in expected.iter().enumerate() {
+        for (c, want) in row.iter().enumerate() {
+            let got = *scaled.get((r, c));
+            assert!(
+                (got - want).abs() < 1e-6,
+                "scaled[{r}][{c}]: expected {want}, got {got}"
+            );
+        }
+    }
 }
 
 #[test]
