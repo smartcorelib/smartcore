@@ -1032,14 +1032,6 @@ mod tests {
         assert_eq!(result.err().unwrap().error(), FailedError::ParametersError);
     }
 
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "wasi")),
-        wasm_bindgen_test::wasm_bindgen_test
-    )]
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "wasi")),
-        wasm_bindgen_test::wasm_bindgen_test
-    )]
     mod sklearn_parity {
         use super::*;
         // sklearn parity tests.
