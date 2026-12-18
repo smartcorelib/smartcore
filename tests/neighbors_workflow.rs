@@ -121,3 +121,22 @@ fn knn_classifier_iris_workflow() {
     let acc = accuracy(&preds, &y);
     assert!(acc >= 0.90, "KNNClassifier (iris) accuracy: {acc:.3}");
 }
+
+// ---------------------------------------------------------------------------
+// KNNRegressor - integer targets keep their weighted mean
+// ---------------------------------------------------------------------------
+
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "wasi")),
+    wasm_bindgen_test::wasm_bindgen_test
+)]
+#[test]
+fn knn_regressor_integer_target_keeps_the_mean() {
+    use smartcore::neighbors::knn_regressor::{KNNRegressor, KNNRegressorParameters};
+
+    let x = DenseMatrix::from_2d_array(&[&[0.], &[1.], &[2.], &[3.], &[4.]]).unwrap();
+    let y: Vec<i32> = vec![10, 20, 30, 40, 50];
+    let knn = KNNRegressor::fit(&x, &y, KNNRegressorParameters::default().with_k(3)).unwrap();
+    let x_test = DenseMatrix::from_2d_array(&[&[2.]]).unwrap();
+    assert_eq!(knn.predict(&x_test).unwrap(), vec![30]);
+}
