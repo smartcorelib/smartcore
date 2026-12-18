@@ -272,18 +272,23 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
 
     fn predict_for_row(&self, row: &Vec<TX>) -> Result<TY, Failed> {
         let search_result = self.knn_algorithm().find(row, self.k.unwrap())?;
-        let mut result = TY::zero();
 
         let weights = self
             .weight()
             .calc_weights(search_result.iter().map(|v| v.1).collect());
         let w_sum: f64 = weights.iter().copied().sum();
 
+        // Accumulate the weighted mean in f64 and convert once: converting each
+        // normalized weight to an integer target type rounds every weight below
+        // one down to zero, so every prediction was zero.
+        let mut result = 0.0_f64;
         for (r, w) in search_result.iter().zip(weights.iter()) {
-            result += *self.y().get(r.0) * TY::from_f64(*w / w_sum).unwrap();
+            let target = <TY as num_traits::ToPrimitive>::to_f64(self.y().get(r.0)).unwrap();
+            result += target * (*w / w_sum);
         }
 
-        Ok(result)
+        TY::from_f64(result)
+            .ok_or_else(|| Failed::predict("the prediction does not fit the target type"))
     }
 }
 
