@@ -298,7 +298,7 @@ pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX
     pub tol: TX,
     /// The kernel function.
     #[cfg_attr(
-        all(feature = "serde", target_arch = "wasm32"),
+        all(feature = "serde", any(target_arch = "wasm32", not(feature = "std"))),
         serde(skip_serializing, skip_deserializing)
     )]
     pub kernel: Option<Box<dyn Kernel>>,
