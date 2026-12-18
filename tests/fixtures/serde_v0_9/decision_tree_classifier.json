@@ -1,0 +1,56 @@
+{
+  "tree_classifier": {
+    "nodes": [
+      {
+        "Inner": {
+          "split_feature": 1,
+          "split_value": 2.6,
+          "split_score": 3.0,
+          "true_child": 1
+        }
+      },
+      {
+        "Leaf": {
+          "output": {
+            "class_index": 0,
+            "slot": 0
+          }
+        }
+      },
+      {
+        "Leaf": {
+          "output": {
+            "class_index": 1,
+            "slot": 1
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "max_depth": null,
+      "min_samples_leaf": 1,
+      "min_samples_split": 2,
+      "seed": 42,
+      "splitter": "Best"
+    },
+    "depth": 2,
+    "root_mass": 6.0,
+    "leaf_probabilities": [
+      1.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+    "n_leaves": 2,
+    "_phantom_tx": null,
+    "_phantom_ty": null,
+    "_phantom_x": null,
+    "_phantom_y": null
+  },
+  "num_features": 2,
+  "classes": [
+    0,
+    1
+  ],
+  "_phantom_y": null
+}
