@@ -1,0 +1,14 @@
+{
+  "coefficients": {
+    "ncols": 1,
+    "nrows": 2,
+    "values": [
+      2.037648324313423,
+      2.544690577834548
+    ],
+    "column_major": true
+  },
+  "intercept": 1.4618138424821012,
+  "_phantom_ty": null,
+  "_phantom_y": null
+}

@@ -8,18 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.0] - 2026-12-16
 
+### Added
+- `HuberRegressor::fit_with_weights` accepts a weight for each training sample (#585).
+- SVM kernel constructors and parameter setters can be used in constant expressions (#587).
+- `dataset`: `Display` for `Dataset` prints a bounded `debug_struct` summary (`num_samples`, `num_features`, `feature_names`, `target_names`, and `description`, supporting `{:#}` with no trailing newline) and leaves the `data` and `target` vectors to `Debug` (#77).
+
 ### Changed
-- `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
+- Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
+- The optional `lazymatrix` dependency now uses version 0.12 (#586).
+- `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before. `LU::L` returns an `m x k` matrix and `LU::U` a `k x n` matrix, with `k` the smaller of the row and column count, so `L * U` can be formed and equals `P * A` for a rectangular input. Before this change, both returned the shape of the input.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
+- `neighbors`: `KNNRegressor` computes the weighted mean of the neighbours' targets in `f64` and then converts it to the target type. Before this change, it converted each weight to the target type first, so with integer targets every weight was 0 and every prediction was 0. With integer targets, the mean is truncated toward zero, and `predict` returns an error when it does not fit the target type. Integers above 2^53 lose precision in the conversion. For float targets, predictions can change in the last bits (#598).
+- `metrics`: `MeanSquareError`, `MeanAbsoluteError`, `mean_squared_error` and `mean_absolute_error` compute and sum the errors in `f64`, as `R2` does since #569 (#596). Before this change, they summed in the input type, so `f32` sums lost precision: for 20,000,000 errors of 1, both gave 0.8388608 instead of 1. Scores for `f32` inputs are more accurate, and scores for `f64` inputs do not change.
 - `metrics`: the `Euclidian`, `Manhattan`, `Minkowski` and `Mahalanobis` distances convert each value to `f64` before they subtract. Before this change, integer inputs could overflow, for example `u8` pixel values in `KNNClassifier`, which panics when overflow checks are on. For `f32` inputs, the distances can change in the last bits, and integers above 2^53 lose precision in the conversion (#589).
 - `serde`: a parameter struct that is deserialized from data without a field gets the value of that field from `Default::default()`. Before this change, it got the default of the field type (for example `k = 0` in `KMeansParameters`). The KNN and DBSCAN parameters, which have `Default` only for `Euclidian` (#174), and the `BernoulliNB` and `LogisticRegressionSearchParameters` structs, whose `Default` needs more bounds than the struct has, do not change (#175).
+- `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#593). Training and `predict` agree and always route `NaN` values to the false branch without panicking. The random splitter accepts finite endpoints even when their difference overflows.
+
+## [0.9.1] - 2026-12-16
+
+### Changed
+- `linalg`: the error for a `DenseMatrix` view that is outside of the matrix gives the requested ranges and the shape of the matrix (#460).
+
+### Fixed
 - `svm`: support vectors retain every feature of the training row (#576).
 - `ci`: release benchmarks run with the corrected workflow (#574).
 - `metrics`: `R2` accumulates sums and squared differences in `f64` (#569), preventing integer target mean truncation and overflow, improving accuracy slightly for `f32` inputs, and returning `NaN` for infinite (`inf`/`-inf`) `y_true` values.
 - `linalg`: `Array::is_empty` for `Vec`, slices, `VecView` and `VecMutView` returns `true` only when the array has no elements. Before this change, it returned the opposite value: `false` for an empty array and `true` for an array with elements.
-- `tree`, `ensemble`: trees and forests built on `BaseTree` (`DecisionTreeRegressor`, `DecisionTreeClassifier`, `RandomForestRegressor`, `RandomForestClassifier`, `ExtraTreesRegressor`, and `ExtraTreesClassifier`) now sort `NaN` feature values last, treat consecutive `NaN` values as ties in the best splitter, and compute the random splitter range from finite values only (#486). Training and `predict` now agree and always route `NaN` values to the false branch without panicking.
 
 ## [0.9.0] - 2026-12-12
 
