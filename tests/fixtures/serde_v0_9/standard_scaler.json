@@ -1,0 +1,15 @@
+{
+  "means": [
+    3.5,
+    3.5
+  ],
+  "stds": [
+    1.707825127659933,
+    1.707825127659933
+  ],
+  "parameters": {
+    "with_mean": true,
+    "with_std": true
+  },
+  "_phantom": null
+}
