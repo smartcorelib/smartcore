@@ -37,7 +37,7 @@ use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
-use std::fmt::Debug;
+use core::fmt::Debug;
 
 /// Results of SVD decomposition
 #[derive(Debug, Clone)]

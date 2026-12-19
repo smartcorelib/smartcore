@@ -3,8 +3,8 @@ pub mod gradient_descent;
 /// Limited-memory BFGS optimization algorithm
 pub mod lbfgs;
 
-use std::clone::Clone;
-use std::fmt::Debug;
+use core::clone::Clone;
+use core::fmt::Debug;
 
 use crate::linalg::basic::arrays::Array1;
 use crate::numbers::floatnum::FloatNumber;

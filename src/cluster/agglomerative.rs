@@ -33,8 +33,8 @@
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 10.3.2 Hierarchical Clustering](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //! * ["The Elements of Statistical Learning", Hastie T., Tibshirani R., Friedman J., 14.3.12 Hierarchical Clustering](https://hastie.su.domains/ElemStatLearn/)
 
+use core::marker::PhantomData;
 use std::collections::HashMap;
-use std::marker::PhantomData;
 
 use crate::api::UnsupervisedEstimator;
 use crate::error::{Failed, FailedError};

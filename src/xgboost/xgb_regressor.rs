@@ -42,8 +42,8 @@
 //! ```
 //!
 
+use core::{iter::zip, marker::PhantomData};
 use rand::{Rng, seq::SliceRandom};
-use std::{iter::zip, marker::PhantomData};
 
 use crate::{
     api::{PredictorBorrow, SupervisedEstimatorBorrow},

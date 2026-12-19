@@ -22,7 +22,7 @@
 //! let nb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
 //! let y_hat = nb.predict(&x).unwrap();
 //! ```
-use std::fmt;
+use core::fmt;
 
 use num_traits::Unsigned;
 
@@ -252,7 +252,7 @@ impl<TY: Number + Ord + Unsigned> GaussianNBDistribution<TY> {
     /// Calculate probability of x equals to a value of a Gaussian distribution given its mean and its
     /// variance.
     fn calculate_log_probability(&self, value: f64, mean: f64, variance: f64) -> f64 {
-        let pi = std::f64::consts::PI;
+        let pi = core::f64::consts::PI;
         -((value - mean).powf(2.0) / (2.0 * variance))
             - (2.0 * pi).ln() / 2.0
             - (variance).ln() / 2.0

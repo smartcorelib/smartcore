@@ -1,6 +1,6 @@
-use std::fmt::Debug;
-use std::marker::PhantomData;
-use std::num::NonZeroU32;
+use core::fmt::Debug;
+use core::marker::PhantomData;
+use core::num::NonZeroU32;
 
 use rand::RngExt;
 use rand::seq::SliceRandom;
