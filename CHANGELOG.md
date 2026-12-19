@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `linalg`, `algorithm::sort`: `argsort`, `argsort_mut`, `quick_argsort` and `quick_argsort_mut` on an empty array return an empty index list, and on a single-element array return `[0]`. Before this change, the empty case panicked with a subtract overflow on `shape() - 1`.
+
 ## [0.10.0] - 2026-12-16
 
 ### Changed
