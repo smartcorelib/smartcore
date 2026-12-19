@@ -54,10 +54,10 @@ pub struct LU<T: Number + RealNumber, M: Array2<T>> {
 
 impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
     pub(crate) fn new(LU: M, pivot: Vec<usize>, pivot_sign: i8) -> LU<T, M> {
-        let (_, n) = LU.shape();
+        let (m, n) = LU.shape();
 
         let mut singular = false;
-        for j in 0..n {
+        for j in 0..m.min(n) {
             if LU.get((j, j)) == &T::zero() {
                 singular = true;
                 break;
@@ -73,9 +73,11 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         }
     }
 
-    /// Get lower triangular matrix
+    /// Get lower triangular matrix. For a rectangular input with `m` rows, `n`
+    /// columns and `k = min(m, n)`, the result has `m` rows and `k` columns.
     pub fn L(&self) -> M {
         let (n_rows, n_cols) = self.LU.shape();
+        let n_cols = n_rows.min(n_cols);
         let mut L = M::zeros(n_rows, n_cols);
 
         for i in 0..n_rows {
@@ -91,9 +93,11 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
         L
     }
 
-    /// Get upper triangular matrix
+    /// Get upper triangular matrix. For a rectangular input with `m` rows, `n`
+    /// columns and `k = min(m, n)`, the result has `k` rows and `n` columns.
     pub fn U(&self) -> M {
         let (n_rows, n_cols) = self.LU.shape();
+        let n_rows = n_rows.min(n_cols);
         let mut U = M::zeros(n_rows, n_cols);
 
         for i in 0..n_rows {
@@ -111,10 +115,10 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
 
     /// Pivot vector
     pub fn pivot(&self) -> M {
-        let (_, n) = self.LU.shape();
-        let mut piv = M::zeros(n, n);
+        let m = self.pivot.len();
+        let mut piv = M::zeros(m, m);
 
-        for (i, &pivot) in self.pivot[..n].iter().enumerate() {
+        for (i, &pivot) in self.pivot.iter().enumerate() {
             piv.set((i, pivot), T::one());
         }
 
@@ -152,6 +156,12 @@ impl<T: Number + RealNumber, M: Array2<T>> LU<T, M> {
             ));
         }
 
+        if m != n {
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                &format!("Matrix is not square: {m}x{n}"),
+            ));
+        }
         if self.singular {
             return Err(Failed::because(
                 FailedError::SolutionFailed,
@@ -303,8 +313,39 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn lu_rectangular_factors_multiply() {
+        // For a rectangular input, L is m x k and U is k x n, with k = min(m, n),
+        // so L * U can be formed and equals P * A. Both inputs need a row swap.
+        let wide = DenseMatrix::from_2d_array(&[&[1., 2., 3.], &[4., 5., 6.]]).unwrap();
+        let tall = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+
+        for a in [wide, tall] {
+            let lu = a.lu().unwrap();
+            let product = lu.L().matmul(&lu.U());
+            let permuted = lu.pivot().matmul(&a);
+            assert!(relative_eq!(product, permuted, epsilon = 1e-10));
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn inverse_non_square_returns_error() {
+        let wide = DenseMatrix::from_2d_array(&[&[1., 2.]]).unwrap();
+        let lu = wide.lu().unwrap();
+        assert_eq!(
+            lu.inverse().unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
+        assert_eq!(lu.pivot(), DenseMatrix::eye(1));
         let a = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+        let b = DenseMatrix::eye(3);
+        assert_eq!(
+            a.clone().lu_solve_mut(b).unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
         let err = a.lu().unwrap().inverse().unwrap_err();
         assert_eq!(err.error(), FailedError::SolutionFailed);
     }

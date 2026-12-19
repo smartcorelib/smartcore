@@ -230,7 +230,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
             ));
         }
 
-        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters);
+        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters)?;
 
         let (support_vectors, weight, b) = optimizer.smo();
 
@@ -335,22 +335,17 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         x: &'a X,
         y: &'a Y,
         parameters: &'a SVRParameters<T>,
-    ) -> Optimizer<'a, T> {
+    ) -> Result<Optimizer<'a, T>, Failed> {
         let (n, m) = x.shape();
 
         let mut support_vectors: Vec<SupportVector<T>> = Vec::with_capacity(n);
 
         // initialize support vectors with kernel value (k)
         for i in 0..n {
-            let k = parameters
-                .kernel
-                .as_ref()
-                .unwrap()
-                .apply(
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                )
-                .unwrap();
+            let k = parameters.kernel.as_ref().unwrap().apply(
+                &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
+                &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
+            )?;
             support_vectors.push(SupportVector::<T>::new(
                 i,
                 Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m),
@@ -360,7 +355,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             ));
         }
 
-        Optimizer {
+        Ok(Optimizer {
             tol: parameters.tol,
             c: parameters.c,
             parameters: Some(parameters),
@@ -373,7 +368,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             tau: T::from_f64(1e-12).unwrap(),
             sv: support_vectors,
             max_iterations: 49999,
-        }
+        })
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -752,5 +747,19 @@ mod tests {
         let y_hat = model.predict(&q).expect("predict on a 1 x 16 row");
         assert_eq!(y_hat.len(), 1);
         assert!(y_hat[0].is_finite());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_kernel_parameter_not_set_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let parameters = SVRParameters::default().with_kernel(Kernels::rbf());
+        let expected = Failed::because(FailedError::ParametersError, "gamma not set");
+        assert_eq!(SVR::fit(&x, &y, &parameters).err(), Some(expected));
     }
 }

@@ -248,7 +248,9 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
     /// Predict the target for the provided data.
     /// * `x` - data of shape NxM where N is number of data points to estimate and M is number of features.
     ///
-    /// Returns a vector of size N with estimates.
+    /// Returns a vector of size N with estimates. Each estimate is the weighted mean of the
+    /// neighbours' targets, computed in `f64` and converted to `TY`, so for integer targets it is
+    /// truncated toward zero.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
         match &self.knn_algorithm {
             Some(_) => {
@@ -278,16 +280,15 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
             .calc_weights(search_result.iter().map(|v| v.1).collect());
         let w_sum: f64 = weights.iter().copied().sum();
 
-        // Accumulate the weighted mean in f64 and convert once: converting each
-        // normalized weight to an integer target type rounds every weight below
-        // one down to zero, so every prediction was zero.
-        let mut result = 0.0_f64;
-        for (r, w) in search_result.iter().zip(weights.iter()) {
-            let target = <TY as num_traits::ToPrimitive>::to_f64(self.y().get(r.0)).unwrap();
-            result += target * (*w / w_sum);
-        }
+        // Convert only the final mean to TY. Integer targets would truncate
+        // each normalised weight below one to zero.
+        let sum: f64 = search_result
+            .iter()
+            .zip(weights.iter())
+            .map(|(r, w)| self.y().get(r.0).to_f64().unwrap() * w)
+            .sum();
 
-        TY::from_f64(result)
+        TY::from_f64(sum / w_sum)
             .ok_or_else(|| Failed::predict("the prediction does not fit the target type"))
     }
 }
@@ -324,6 +325,35 @@ mod tests {
         for i in 0..y_hat.len() {
             assert!((y_hat[i] - y_exp[i]).abs() < f64::EPSILON);
         }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn knn_fit_predict_integer_targets() {
+        let x = DenseMatrix::from_2d_array(&[&[0.], &[1.], &[2.], &[3.], &[4.]]).unwrap();
+        let y: Vec<i32> = vec![10, 20, 30, 40, 50];
+        let knn = KNNRegressor::fit(&x, &y, KNNRegressorParameters::default().with_k(3)).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[2.]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![30]);
+
+        // The mean of 30, 40 and 51 is 40.33, truncated to 40.
+        let y: Vec<i32> = vec![10, 20, 30, 40, 51];
+        let knn = KNNRegressor::fit(&x, &y, KNNRegressorParameters::default().with_k(3)).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[3.]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![40]);
+
+        // Distance weights: an exact match takes its own target, and at 1.4 the weights
+        // 1 / 0.4, 1 / 0.6 and 1 / 1.4 give 21.95, truncated to 21.
+        let y: Vec<i32> = vec![10, 20, 30, 40, 50];
+        let params = KNNRegressorParameters::default()
+            .with_k(3)
+            .with_weight(KNNWeightFunction::Distance);
+        let knn = KNNRegressor::fit(&x, &y, params).unwrap();
+        let x_test = DenseMatrix::from_2d_array(&[&[2.], &[1.4]]).unwrap();
+        assert_eq!(knn.predict(&x_test).unwrap(), vec![30, 21]);
     }
 
     #[cfg_attr(

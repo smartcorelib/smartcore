@@ -11,6 +11,7 @@ pub mod iris;
 
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use crate::numbers::{basenum::Number, realnum::RealNumber};
+use core::fmt;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 use std::fs::File;
 use std::io;
@@ -18,6 +19,14 @@ use std::io;
 use std::io::prelude::*;
 
 /// Dataset
+///
+/// [`fmt::Display`] prints a bounded summary of the dataset metadata
+/// (`num_samples`, `num_features`, `feature_names`, `target_names`, and
+/// `description`) and leaves the full `data` and `target` vectors to
+/// [`fmt::Debug`].
+///
+/// The output is intended for humans to read, and its layout is not guaranteed
+/// to stay stable across releases.
 #[derive(Debug)]
 pub struct Dataset<X, Y> {
     /// data in one-dimensional array.
@@ -51,6 +60,18 @@ impl<X, Y> Dataset<X, Y> {
         }
 
         result
+    }
+}
+
+impl<X, Y> fmt::Display for Dataset<X, Y> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Dataset")
+            .field("num_samples", &self.num_samples)
+            .field("num_features", &self.num_features)
+            .field("feature_names", &self.feature_names)
+            .field("target_names", &self.target_names)
+            .field("description", &self.description)
+            .finish()
     }
 }
 
@@ -367,5 +388,50 @@ mod tests {
         assert_eq!(y.len(), 1);
         assert!((x[0] - x_val).abs() < 1e-6);
         assert!((y[0] - y_val).abs() < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_dataset_summary_and_alternate() {
+        let ds = iris::load_dataset();
+        let compact = format!("{ds}");
+        assert!(!compact.ends_with('\n'));
+        assert!(compact.starts_with("Dataset {"));
+        assert!(compact.contains("num_samples: 150"));
+        assert!(compact.contains("num_features: 4"));
+        assert!(compact.contains("sepal length (cm)"));
+        assert!(compact.contains("setosa"));
+        assert!(compact.contains("Iris dataset"));
+        assert!(!compact.contains("data:"));
+
+        let pretty = format!("{ds:#}");
+        assert!(pretty.contains('\n'));
+        assert!(pretty.contains("num_samples: 150"));
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn display_dataset_empty_and_no_element_bounds() {
+        struct Opaque;
+
+        let ds: Dataset<Opaque, Opaque> = Dataset {
+            data: Vec::new(),
+            target: Vec::new(),
+            num_samples: 0,
+            num_features: 0,
+            feature_names: Vec::new(),
+            target_names: Vec::new(),
+            description: String::new(),
+        };
+        let rendered = format!("{ds}");
+        assert!(rendered.contains("num_samples: 0"));
+        assert!(rendered.contains("num_features: 0"));
+        assert!(!rendered.ends_with('\n'));
     }
 }
