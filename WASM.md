@@ -27,7 +27,7 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-smartcore = { version = "0.9", features = ["js"] }
+smartcore = { version = "0.10", features = ["js"] }
 wasm-bindgen = "0.2"
 ```
 
