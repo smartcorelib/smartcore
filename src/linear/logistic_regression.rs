@@ -93,13 +93,12 @@ pub struct LogisticRegressionParameters<T: Number + FloatNumber> {
 
 /// Logistic Regression grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct LogisticRegressionSearchParameters<T: Number> {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Solver to use for estimation of regression coefficients.
     pub solver: Vec<LogisticRegressionSolverName>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Regularization parameter.
     pub alpha: Vec<T>,
 }
@@ -154,13 +153,11 @@ impl<T: Number + FloatNumber> Iterator for LogisticRegressionSearchParametersIte
     }
 }
 
-impl<T: Number + FloatNumber> Default for LogisticRegressionSearchParameters<T> {
+impl<T: Number> Default for LogisticRegressionSearchParameters<T> {
     fn default() -> Self {
-        let default_params = LogisticRegressionParameters::default();
-
         LogisticRegressionSearchParameters {
-            solver: vec![default_params.solver],
-            alpha: vec![default_params.alpha],
+            solver: vec![LogisticRegressionSolverName::default()],
+            alpha: vec![T::zero()],
         }
     }
 }
