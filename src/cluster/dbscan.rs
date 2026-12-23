@@ -363,6 +363,8 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
 
     /// Predict clusters for `x`
     /// * `x` - matrix with new data to transform of size _KxM_ , where _K_ is number of new samples and _M_ is number of features.
+    ///
+    /// Clusters are numbered from 1. Noise gets the label 0, and so does a sample with no training point within `eps`.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
         let (n, _) = x.shape();
         let mut result = Y::zeros(n);
@@ -385,7 +387,8 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
                 }
             }
             let class = which_max(&label);
-            if class != self.num_classes {
+            // `label` is all zeros when no training point is within `eps`: that is noise.
+            if class != self.num_classes && label[class] > 0 {
                 result.set(i, TY::from(class + 1).unwrap());
             } else {
                 result.set(i, TY::zero());
@@ -460,6 +463,40 @@ mod tests {
         let predicted_labels: Vec<i32> = dbscan.predict(&x).unwrap();
 
         assert_eq!(expected_labels, predicted_labels);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_point_without_neighbors_is_noise() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 2.0],
+            &[1.1, 2.1],
+            &[0.9, 1.9],
+            &[2.0, 1.0],
+            &[2.1, 1.1],
+            &[1.9, 0.9],
+        ])
+        .unwrap();
+        let x_new =
+            DenseMatrix::from_2d_array(&[&[1.0, 2.05], &[2.0, 1.05], &[100.0, 100.0]]).unwrap();
+
+        for algorithm in [KNNAlgorithmName::LinearSearch, KNNAlgorithmName::CoverTree] {
+            let dbscan = DBSCAN::fit(
+                &x,
+                DBSCANParameters::default()
+                    .with_eps(0.5)
+                    .with_min_samples(2)
+                    .with_algorithm(algorithm),
+            )
+            .unwrap();
+
+            let labels: Vec<i32> = dbscan.predict(&x_new).unwrap();
+
+            assert_eq!(labels, vec![1, 2, 0]);
+        }
     }
 
     #[cfg_attr(
