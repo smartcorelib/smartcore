@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `linalg`: `evd(false)` returns the eigenvalues in descending order of the real part, with each complex conjugate pair in adjacent positions, and the eigenvectors in the same order. Before this change, the order could be wrong, a pair could be split, and the sort panicked when overflow checks were on and an eigenvalue moved to the first position.
+
 ## [0.10.0] - 2026-12-16
 
 ### Changed
