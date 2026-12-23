@@ -155,6 +155,9 @@ impl<T: Number + FloatNumber> Iterator for LogisticRegressionSearchParametersIte
 
 impl<T: Number> Default for LogisticRegressionSearchParameters<T> {
     fn default() -> Self {
+        // `LogisticRegressionParameters::default()` needs `T: FloatNumber`, which this bound
+        // deliberately does not require, so its `alpha = T::zero()` is repeated here instead
+        // of being read from it.
         LogisticRegressionSearchParameters {
             solver: vec![LogisticRegressionSolverName::default()],
             alpha: vec![T::zero()],

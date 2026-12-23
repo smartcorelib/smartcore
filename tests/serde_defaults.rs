@@ -139,3 +139,60 @@ fn partial_json_keeps_given_fields() {
     assert_eq!(params.k, 5);
     assert_eq!(params.max_iter, KMeansParameters::default().max_iter);
 }
+
+/// A partial object keeps the field it gives and takes every other field from
+/// `Default`, which is what struct-level `serde(default)` buys over per-field defaults.
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "wasi")),
+    wasm_bindgen_test::wasm_bindgen_test
+)]
+#[test]
+fn partial_json_keeps_the_remaining_defaults() {
+    let default = BernoulliNBParameters::<f64>::default();
+    assert_eq!(default.alpha, 1.0);
+    assert_eq!(default.priors, None);
+    assert_eq!(default.binarize, Some(0.0));
+
+    let params: BernoulliNBParameters<f64> = serde_json::from_str(r#"{"alpha": 2.0}"#).unwrap();
+    assert_eq!(params.alpha, 2.0);
+    assert_eq!(params.priors, default.priors);
+    assert_eq!(params.binarize, default.binarize);
+}
+
+/// The loosened `Default` bounds reach a target type that is not a float, for the
+/// single-value struct and the grid struct alike.
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "wasi")),
+    wasm_bindgen_test::wasm_bindgen_test
+)]
+#[test]
+fn bernoulli_defaults_read_for_a_non_float_target() {
+    let params: BernoulliNBParameters<i32> = serde_json::from_str("{}").unwrap();
+    assert_eq!(params.alpha, 1.0);
+    assert_eq!(params.priors, None);
+    assert_eq!(params.binarize, Some(0));
+
+    let search: BernoulliNBSearchParameters<i32> = serde_json::from_str("{}").unwrap();
+    assert_eq!(search.alpha, vec![1.0]);
+    assert_eq!(search.priors, vec![None]);
+    assert_eq!(search.binarize, vec![Some(0)]);
+}
+
+/// Ridge fits an unpenalized intercept by default, which the removed
+/// `serde(default = "default_fit_intercept")` used to spell out field by field.
+#[cfg_attr(
+    all(target_arch = "wasm32", not(target_os = "wasi")),
+    wasm_bindgen_test::wasm_bindgen_test
+)]
+#[test]
+fn ridge_fits_an_intercept_by_default() {
+    assert!(RidgeRegressionParameters::<f64>::default().fit_intercept);
+
+    let empty: RidgeRegressionParameters<f64> = serde_json::from_str("{}").unwrap();
+    assert!(empty.fit_intercept);
+
+    let partial: RidgeRegressionParameters<f64> =
+        serde_json::from_str(r#"{"alpha": 2.0}"#).unwrap();
+    assert_eq!(partial.alpha, 2.0);
+    assert!(partial.fit_intercept);
+}
