@@ -275,7 +275,12 @@ impl<T: Debug + Display + Copy + Sized> DenseMatrix<T> {
         column_major: bool,
     ) -> Result<Self, Failed> {
         let data_len = values.len();
-        if nrows * ncols != values.len() {
+        let expected_len = nrows.checked_mul(ncols).ok_or_else(|| {
+            Failed::input(&format!(
+                "The specified shape: (cols: {ncols}, rows: {nrows}) overflows element count"
+            ))
+        })?;
+        if expected_len != data_len {
             Err(Failed::input(&format!(
                 "The specified shape: (cols: {ncols}, rows: {nrows}) does not align with data len: {data_len}"
             )))
@@ -320,7 +325,13 @@ impl<T: Debug + Display + Copy + Sized> DenseMatrix<T> {
             }
         }
 
-        let mut m_values = Vec::with_capacity(nrows * ncols);
+        // Defensive guard: for sized T the rows are already in memory, so nrows * ncols cannot overflow in practice.
+        let total_len = nrows.checked_mul(ncols).ok_or_else(|| {
+            Failed::input(&format!(
+                "The specified shape: (cols: {ncols}, rows: {nrows}) overflows element count"
+            ))
+        })?;
+        let mut m_values = Vec::with_capacity(total_len);
 
         for c in 0..ncols {
             for r in values.iter().take(nrows) {
@@ -1079,5 +1090,35 @@ mod tests {
             <DenseMatrix<f64> as RelativeEq>::default_relative_epsilon(),
             f64::default_relative_epsilon()
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn test_dense_matrix_new_guards_dimension_overflow() {
+        let overflow = DenseMatrix::<f64>::new(usize::MAX, 2, Vec::new(), false).unwrap_err();
+        let overflow_msg = overflow.to_string();
+        assert!(
+            overflow_msg.contains("overflows"),
+            "unexpected overflow message: {overflow_msg}"
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn test_from_2d_array_empty_and_jagged_return_diagnostic_err() {
+        let empty: &[&[f64]] = &[];
+        assert!(DenseMatrix::from_2d_array(empty).is_err());
+
+        let jagged: &[&[f64]] = &[&[1.0, 2.0], &[3.0]];
+        let err = DenseMatrix::from_2d_array(jagged).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Row 1"), "unexpected message: {msg}");
+        assert!(msg.contains("jagged"), "unexpected message: {msg}");
     }
 }
