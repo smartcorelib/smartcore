@@ -6,9 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- `cluster`: `KMeans::fit` no longer gives `NaN` centroids when `k` is larger than the number of distinct rows. Before this change, a model that was saved as JSON in this state could not be loaded (#628).
-
 ## [0.10.0] - 2026-12-16
 
 ### Added
@@ -24,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
+- `cluster`: `KMeans::fit` no longer gives `NaN` centroids when `k` is larger than the number of distinct rows. Before this change, a model that was saved as JSON in this state could not be loaded (#628).
 - `linalg`: `evd(false)` returns the eigenvalues in descending order of the real part, with each complex conjugate pair in adjacent positions, and the eigenvectors in the same order. Before this change, the order could be wrong, a pair could be split, and the sort panicked when overflow checks were on and an eigenvalue moved to the first position.
 - `cluster`: `DBSCAN::predict` returns `0` (noise) for a sample that has no training point within `eps`. Before this change, it returned `1`, the label of the first cluster.
 - `serde`: seven more parameter structs take a missing field from `Default::default()` (#175). `HuberRegressorParameters`, `RidgeRegressionParameters`, `StandardScalerParameters` and `XGRegressorParameters` did not deserialize at all from data that leaves a field out, for example `{}`, which gave a "missing field" error. `BernoulliNBParameters`, `BernoulliNBSearchParameters` and `LogisticRegressionSearchParameters` deserialized, but took the default of the field type: `alpha` became `0` instead of `1` in `BernoulliNBParameters`, and each search struct became an empty grid instead of a grid of one element, so a grid search over it did nothing. The KNN and DBSCAN parameters still need a `Default` for a distance that is not `Euclidian` (#174). The SVM parameter structs are not part of this change.
