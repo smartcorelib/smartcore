@@ -64,6 +64,7 @@ pub struct DBSCAN<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Dista
     num_classes: usize,
     knn_algorithm: KNNAlgorithm<TX, D>,
     eps: f64,
+    min_samples: usize,
     _phantom_ty: PhantomData<TY>,
     _phantom_x: PhantomData<X>,
     _phantom_y: PhantomData<Y>,
@@ -234,6 +235,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
         self.cluster_labels.len() == other.cluster_labels.len()
             && self.num_classes == other.num_classes
             && self.eps == other.eps
+            && self.min_samples == other.min_samples
             && self.cluster_labels == other.cluster_labels
     }
 }
@@ -355,6 +357,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
             num_classes: k as usize,
             knn_algorithm: algo,
             eps: parameters.eps,
+            min_samples: parameters.min_samples,
             _phantom_ty: PhantomData,
             _phantom_x: PhantomData,
             _phantom_y: PhantomData,
@@ -375,6 +378,10 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
                 .zip(row.iter_mut())
                 .for_each(|(&x, r)| *r = x);
             let neighbors = self.knn_algorithm.find_radius(&row, self.eps)?;
+            if neighbors.len() < self.min_samples {
+                result.set(i, TY::zero());
+                continue;
+            }
             let mut label = vec![0usize; self.num_classes + 1];
             for neighbor in neighbors {
                 let yi = self.cluster_labels[neighbor.0];
@@ -460,6 +467,32 @@ mod tests {
         let predicted_labels: Vec<i32> = dbscan.predict(&x).unwrap();
 
         assert_eq!(expected_labels, predicted_labels);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_far_away_sample_is_noise() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 2.0],
+            &[1.1, 2.1],
+            &[0.9, 1.9],
+            &[2.0, 1.0],
+            &[2.1, 1.1],
+            &[1.9, 0.9],
+        ])
+        .unwrap();
+        let params = DBSCANParameters::default()
+            .with_eps(0.5)
+            .with_min_samples(2);
+        let dbscan = DBSCAN::fit(&x, params).unwrap();
+
+        let far = DenseMatrix::from_2d_array(&[&[100.0, 100.0]]).unwrap();
+        let labels: Vec<i32> = dbscan.predict(&far).unwrap();
+
+        assert_eq!(labels, vec![0]);
     }
 
     #[cfg_attr(
