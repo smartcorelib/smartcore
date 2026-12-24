@@ -1853,6 +1853,12 @@ mod tests {
     }
 
     #[test]
+    fn test_vec_mean_f32_sums_in_f64() {
+        // In f32, 16777216 + 1 rounds to 16777216, so an f32 sum gives 0.
+        assert_eq!(vec![16777216f32, 1.0, -16777216.0].mean_by(), 1.0 / 3.0);
+    }
+
+    #[test]
     fn test_vec_max_diff() {
         let a = vec![1, 2, 3, 4, -5, 6];
         let b = vec![2, 3, 4, 1, 0, -12];
