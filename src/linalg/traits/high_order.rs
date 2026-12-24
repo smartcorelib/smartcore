@@ -31,6 +31,7 @@ pub trait HighOrderOperations<T: Number>: Array2<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linalg::basic::arrays::Array;
     use crate::linalg::basic::matrix::DenseMatrix;
 
     #[cfg_attr(
@@ -111,6 +112,33 @@ mod tests {
             DenseMatrix::from_2d_array(&[&[17., 23., 29.], &[39., 53., 67.], &[61., 83., 105.]])
                 .unwrap();
         assert_eq!(a.ab(false, &b, true), expected);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn ab_nonsquare_true_true() {
+        // a^T * b^T with a 3x2 and b 4x3 -> result 2x4. The other `ab` tests of
+        // the transposed-transposed case use a square result, so they do not
+        // show a swap of the two result dimensions. This one does.
+        let a = DenseMatrix::from_2d_array(&[&[1., 2.], &[3., 4.], &[5., 6.]]).unwrap();
+        let b = DenseMatrix::from_2d_array(&[
+            &[1., 2., 3.],
+            &[4., 5., 6.],
+            &[7., 8., 9.],
+            &[10., 11., 12.],
+        ])
+        .unwrap();
+        let expected =
+            DenseMatrix::from_2d_array(&[&[22., 49., 76., 103.], &[28., 64., 100., 136.]]).unwrap();
+
+        let actual = a.ab(true, &b, true);
+        assert_eq!(actual.shape(), (2, 4), "a^T * b^T of 3x2 and 4x3 is 2x4");
+        assert_eq!(actual, expected);
+        // (A·B)^T = B^T·A^T, so A^T·B^T is (B·A)^T.
+        assert_eq!(actual, b.matmul(&a).transpose());
     }
 
     #[cfg_attr(

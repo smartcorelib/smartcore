@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `linalg`: `Array2::ab` runs faster when it transposes an operand. The match on the two transpose flags was in the innermost loop, which ran it once for each multiply-add. It is now outside the loop nest, which runs it once for each call (#284). The three transposed cases keep the same traversal order and the same accumulation order, so each result stays the same, bit for bit. A new test covers `a^T * b^T` with a non-square result, which the earlier tests did not.
+
 ## [0.10.0] - 2026-12-16
 
 ### Changed

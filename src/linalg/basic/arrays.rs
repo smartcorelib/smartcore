@@ -1201,17 +1201,39 @@ pub trait Array2<T: Debug + Display + Copy + Sized>: MutArrayView2<T> + Sized + 
                 panic!("Can not multiply {d2}x{d1} by {d4}x{d3} matrices");
             }
             let mut result = Self::zeros(d2, d3);
-            for r in 0..d2 {
-                for c in 0..d3 {
-                    let mut s = T::zero();
-                    for i in 0..d1 {
-                        match (a_transpose, b_transpose) {
-                            (true, false) => s += *self.get((i, r)) * *b.get((i, c)),
-                            (false, true) => s += *self.get((r, i)) * *b.get((c, i)),
-                            _ => s += *self.get((i, r)) * *b.get((c, i)),
+            match (a_transpose, b_transpose) {
+                (true, false) => {
+                    for r in 0..d2 {
+                        for c in 0..d3 {
+                            let mut s = T::zero();
+                            for i in 0..d1 {
+                                s += *self.get((i, r)) * *b.get((i, c));
+                            }
+                            result.set((r, c), s);
                         }
                     }
-                    result.set((r, c), s);
+                }
+                (false, true) => {
+                    for r in 0..d2 {
+                        for c in 0..d3 {
+                            let mut s = T::zero();
+                            for i in 0..d1 {
+                                s += *self.get((r, i)) * *b.get((c, i));
+                            }
+                            result.set((r, c), s);
+                        }
+                    }
+                }
+                _ => {
+                    for r in 0..d2 {
+                        for c in 0..d3 {
+                            let mut s = T::zero();
+                            for i in 0..d1 {
+                                s += *self.get((i, r)) * *b.get((c, i));
+                            }
+                            result.set((r, c), s);
+                        }
+                    }
                 }
             }
             result
