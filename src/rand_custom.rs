@@ -20,9 +20,10 @@ pub fn get_rng_impl(seed: Option<u64>) -> RngImpl {
                     // no std_random feature build, use getrandom
                     #[cfg(feature = "js")]
                     {
-                        let mut buf = [0u8; 64];
-                        getrandom::getrandom(&mut buf).unwrap();
-                        RngImpl::seed_from_u64(buf[0] as u64)
+                        // getrandom 0.4 exposes `u64()` (the old `getrandom`
+                        // buffer API was removed in 0.3). Seed from the full
+                        // 64 bits instead of a single byte.
+                        RngImpl::seed_from_u64(getrandom::u64().unwrap())
                     }
                     #[cfg(not(feature = "js"))]
                     {
