@@ -1,5 +1,5 @@
-use std::fmt::{self, Debug, Display};
-use std::ops::Range;
+use core::fmt::{self, Debug, Display};
+use core::ops::Range;
 
 use crate::linalg::basic::arrays::{Array, Array1, ArrayView1, MutArray, MutArrayView1};
 

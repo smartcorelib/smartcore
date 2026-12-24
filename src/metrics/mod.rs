@@ -83,7 +83,7 @@ use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 use crate::numbers::realnum::RealNumber;
 
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 /// A trait to be implemented by all metrics
 pub trait Metrics<T> {

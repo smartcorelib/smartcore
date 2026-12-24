@@ -57,8 +57,8 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -85,6 +85,7 @@ pub enum RidgeRegressionSolverName {
 
 /// Ridge Regression parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct RidgeRegressionParameters<T: Number + RealNumber> {
@@ -98,7 +99,6 @@ pub struct RidgeRegressionParameters<T: Number + RealNumber> {
     /// is used as its mean so that the column becomes exactly zero.
     pub normalize: bool,
     /// If true, fit an unpenalized intercept. Defaults to true.
-    #[cfg_attr(feature = "serde", serde(default = "default_fit_intercept"))]
     pub fit_intercept: bool,
 }
 
@@ -202,11 +202,6 @@ impl<T: Number + RealNumber> Default for RidgeRegressionSearchParameters<T> {
             fit_intercept: vec![default_params.fit_intercept],
         }
     }
-}
-
-#[cfg(feature = "serde")]
-fn default_fit_intercept() -> bool {
-    true
 }
 
 #[cfg(feature = "serde")]

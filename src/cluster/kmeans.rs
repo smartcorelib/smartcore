@@ -52,8 +52,8 @@
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 10.3.1 K-Means Clustering](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //! * ["k-means++: The Advantages of Careful Seeding", Arthur D., Vassilvitskii S.](http://ilpubs.stanford.edu:8090/778/1/2006-13.pdf)
 
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 use rand::RngExt;
 #[cfg(feature = "serde")]
@@ -284,8 +284,16 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> KMeans<TX, TY, X, Y> 
         }
 
         for i in 0..parameters.k {
-            for j in 0..d {
-                centroids[i][j] /= size[i] as f64;
+            if size[i] > 0 {
+                for j in 0..d {
+                    centroids[i][j] /= size[i] as f64;
+                }
+            } else {
+                // `data` has fewer than `k` distinct rows. The initialization then
+                // selects the first row again, and no sample gets this cluster.
+                for (c, x) in centroids[i].iter_mut().zip(data.get_row(0).iterator(0)) {
+                    *c = x.to_f64().unwrap();
+                }
             }
         }
 
@@ -415,6 +423,47 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> KMeans<TX, TY, X, Y> 
 mod tests {
     use super::*;
     use crate::linalg::basic::matrix::DenseMatrix;
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fewer_distinct_rows_than_clusters() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[5., 5.], &[5., 5.]]).unwrap();
+
+        for seed in 0..10 {
+            let parameters = KMeansParameters {
+                k: 4,
+                seed: Some(seed),
+                ..Default::default()
+            };
+            let kmeans: KMeans<f64, i32, _, Vec<i32>> = KMeans::fit(&x, parameters).unwrap();
+            assert!(kmeans.centroids.iter().flatten().all(|v| v.is_finite()));
+
+            let labels = kmeans.predict(&x).unwrap();
+            assert_eq!(labels[0], labels[1]);
+            assert_eq!(labels[2], labels[3]);
+            assert_ne!(labels[0], labels[2]);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn serde_fewer_distinct_rows_than_clusters() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[5., 5.], &[5., 5.]]).unwrap();
+        let kmeans: KMeans<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            KMeans::fit(&x, KMeansParameters::default().with_k(3)).unwrap();
+
+        let json = serde_json::to_string(&kmeans).unwrap();
+        let deserialized: KMeans<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            serde_json::from_str(&json).unwrap();
+        assert_eq!(kmeans, deserialized);
+    }
 
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),

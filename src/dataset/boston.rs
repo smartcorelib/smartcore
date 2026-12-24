@@ -30,11 +30,11 @@ use crate::dataset::deserialize_data;
 /// Get dataset
 #[must_use]
 pub fn load_dataset() -> Dataset<f32, f32> {
-    let (x, y, num_samples, num_features) = match deserialize_data(std::include_bytes!("boston.xy"))
-    {
-        Err(why) => panic!("Can't deserialize boston.xy. {why}"),
-        Ok((x, y, num_samples, num_features)) => (x, y, num_samples, num_features),
-    };
+    let (x, y, num_samples, num_features) =
+        match deserialize_data(core::include_bytes!("boston.xy")) {
+            Err(why) => panic!("Can't deserialize boston.xy. {why}"),
+            Ok((x, y, num_samples, num_features)) => (x, y, num_samples, num_features),
+        };
 
     Dataset {
         data: x,

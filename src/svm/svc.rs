@@ -73,9 +73,9 @@
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 
+use core::fmt::Debug;
+use core::marker::PhantomData;
 use std::collections::{HashMap, HashSet};
-use std::fmt::Debug;
-use std::marker::PhantomData;
 
 use num::Bounded;
 use rand::seq::SliceRandom;
@@ -454,7 +454,9 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
     /// # Returns
     /// A `Result` which is:
     /// - `Ok(SVC<'a, TX, TY, X, Y>)`: A new, fitted binary SVC instance.
-    /// - `Err(Failed)`: If the number of unique classes in `y` is not exactly two, or if the underlying optimization fails.
+    /// - `Err(Failed)`: If the number of unique classes in `y` is not exactly two, if `C` is not > 0,
+    ///   if the kernel returns an error (for example, `Kernels::rbf()` without `with_gamma()`),
+    ///   or if the underlying optimization fails.
     pub fn fit(
         x: &'a X,
         y: &'a Y,
@@ -536,6 +538,14 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
             ));
         }
 
+        // Validate that the regularization parameter is positive.
+        if parameters.c.is_nan() || parameters.c <= TX::zero() {
+            return Err(Failed::because(
+                FailedError::ParametersError,
+                "C should be > 0",
+            ));
+        }
+
         // Validate that the number of samples in X matches the number of labels in Y.
         if n_samples != y.shape() {
             return Err(Failed::fit(
@@ -548,7 +558,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
 
         // Perform the optimization to find the support vectors, weight vector, and bias.
         // This is where the core SVM algorithm (e.g., SMO) would run.
-        let (support_vectors, weight, b) = optimizer.optimize();
+        let (support_vectors, weight, b) = optimizer.optimize()?;
 
         // Construct and return the fitted SVC model.
         Ok(SVC::<'a> {
@@ -742,12 +752,12 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         }
     }
 
-    fn optimize(mut self) -> (Vec<Vec<TX>>, Vec<TX>, TX) {
+    fn optimize(mut self) -> Result<(Vec<Vec<TX>>, Vec<TX>, TX), Failed> {
         let (n, m) = self.x.shape();
 
         let mut cache: Cache<TX, TY, X, Y> = Cache::new();
 
-        self.initialize(&mut cache);
+        self.initialize(&mut cache)?;
 
         let tol = self.parameters.tol;
         let good_enough = TX::from_i32(1000).unwrap();
@@ -762,7 +772,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 } else {
                     -1
                 } as f64;
-                self.process(i, &x, y, &mut cache);
+                self.process(i, &x, y, &mut cache)?;
                 loop {
                     self.reprocess(tol, &mut cache);
                     self.find_min_max_gradient();
@@ -785,10 +795,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             w.push(TX::from(v.alpha).unwrap());
         }
 
-        (support_vectors, w, b)
+        Ok((support_vectors, w, b))
     }
 
-    fn initialize(&mut self, cache: &mut Cache<TX, TY, X, Y>) {
+    fn initialize(&mut self, cache: &mut Cache<TX, TY, X, Y>) -> Result<(), Failed> {
         let (n, m) = self.x.shape();
         let few = 5;
         let mut cp = 0;
@@ -804,10 +814,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 -1
             } as f64;
             if y == 1.0 && cp < few {
-                if self.process(i, &x, y, cache) {
+                if self.process(i, &x, y, cache)? {
                     cp += 1;
                 }
-            } else if y == -1.0 && cn < few && self.process(i, &x, y, cache) {
+            } else if y == -1.0 && cn < few && self.process(i, &x, y, cache)? {
                 cn += 1;
             }
 
@@ -815,11 +825,18 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 break;
             }
         }
+        Ok(())
     }
 
-    fn process(&mut self, i: usize, x: &[TX], y: f64, cache: &mut Cache<TX, TY, X, Y>) -> bool {
+    fn process(
+        &mut self,
+        i: usize,
+        x: &[TX],
+        y: f64,
+        cache: &mut Cache<TX, TY, X, Y>,
+    ) -> Result<bool, Failed> {
         if self.sv.iter().any(|v| v.index == i) {
-            return true;
+            return Ok(true);
         }
 
         let mut g = y;
@@ -829,13 +846,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         for v in self.sv.iter() {
             let xi: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
             let xj: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k = self
-                .parameters
-                .kernel
-                .as_ref()
-                .unwrap()
-                .apply(&xi, &xj)
-                .unwrap();
+            let k = self.parameters.kernel.as_ref().unwrap().apply(&xi, &xj)?;
             cache_values.push(((i, v.index), TX::from(k).unwrap()));
             g -= v.alpha * k;
         }
@@ -846,7 +857,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             && ((y > 0.0 && g < self.gmin.to_f64().unwrap())
                 || (y < 0.0 && g > self.gmax.to_f64().unwrap()))
         {
-            return false;
+            return Ok(false);
         }
 
         for v in cache_values {
@@ -859,8 +870,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             .kernel
             .as_ref()
             .expect("Kernel should be defined at this point, use with_kernel() on parameters")
-            .apply(&x_f64, &x_f64)
-            .unwrap();
+            .apply(&x_f64, &x_f64)?;
 
         self.sv.insert(
             0,
@@ -880,7 +890,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             self.smo(Some(0), None, TX::zero(), cache);
         }
 
-        true
+        Ok(true)
     }
 
     fn reprocess(&mut self, tol: TX, cache: &mut Cache<TX, TY, X, Y>) -> bool {
@@ -1544,5 +1554,49 @@ mod tests {
             .map(|e| e.to_i32().unwrap())
             .collect();
         assert_eq!(y_hat, y, "feature 12 was dropped from the support vectors");
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_kernel_parameter_not_set_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<i32> = vec![-1, -1, 1, 1];
+        let kernels = [
+            (Kernels::rbf(), "gamma not set"),
+            (Kernels::polynomial().with_gamma(0.5), "degree not set"),
+            (Kernels::sigmoid(), "gamma not set"),
+        ];
+        for (kernel, msg) in kernels {
+            let parameters = SVCParameters::default().with_kernel(kernel);
+            let expected = Some(Failed::because(FailedError::ParametersError, msg));
+            assert_eq!(SVC::fit(&x, &y, &parameters).err(), expected);
+            assert_eq!(MultiClassSVC::fit(&x, &y, &parameters).err(), expected);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_c_not_positive_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<i32> = vec![-1, -1, 1, 1];
+        for c in [0.0, -1.0, f64::NAN] {
+            let parameters = SVCParameters::default()
+                .with_c(c)
+                .with_kernel(Kernels::linear());
+            let expected = Some(Failed::because(
+                FailedError::ParametersError,
+                "C should be > 0",
+            ));
+            assert_eq!(SVC::fit(&x, &y, &parameters).err(), expected, "C = {c}");
+            assert_eq!(MultiClassSVC::fit(&x, &y, &parameters).err(), expected);
+        }
     }
 }

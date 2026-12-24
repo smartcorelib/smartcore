@@ -1,5 +1,5 @@
+use core::fmt::Debug;
 use rand::RngExt;
-use std::fmt::Debug;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -307,7 +307,19 @@ impl<
     }
 }
 
-/// Mean of the tree predictions for each row of `x`.
+/// Adds `value` to the compensated sum pair (`sum`, `correction`) (Neumaier).
+fn add_compensated(sum: &mut f64, correction: &mut f64, value: f64) {
+    let total = *sum + value;
+    *correction += if sum.abs() >= value.abs() {
+        (*sum - total) + value
+    } else {
+        (value - total) + *sum
+    };
+    *sum = total;
+}
+
+/// Mean of the tree predictions for each row of `x`, accumulated in `f64` and
+/// converted once to `TY`.
 pub(crate) fn predict_mean<TX, TY, X, Y>(
     forest: &BaseForest<TX, TY, X, Y, f64>,
     x: &X,
@@ -319,18 +331,26 @@ where
     Y: Array1<TY>,
 {
     let (n, _) = x.shape();
-    let mut result = Y::zeros(n);
-    let num_trees = TY::from_usize(forest.trees().len()).unwrap();
+    let num_trees = forest.trees().len() as f64;
+    let mut sums = vec![0.0_f64; n];
+    let mut corrections = vec![0.0_f64; n];
 
+    // Neumaier compensated summation: a plain running sum drops the low bits
+    // when tree outputs differ in magnitude, so an exact integer mean such as
+    // 15 can land on 14.999999999999998 and truncate to 14 for integer targets.
     for tree in forest.trees() {
         for row in 0..n {
-            result.add_element_mut(
-                row,
-                TY::from_f64(*tree.leaf_output_for_row(x, row)).unwrap(),
-            );
+            let value = *tree.leaf_output_for_row(x, row);
+            add_compensated(&mut sums[row], &mut corrections[row], value);
         }
     }
-    result.div_scalar_mut(num_trees);
+
+    let mut result = Y::zeros(n);
+    for row in 0..n {
+        let value = TY::from_f64((sums[row] + corrections[row]) / num_trees)
+            .ok_or_else(|| Failed::predict("the prediction does not fit the target type"))?;
+        result.set(row, value);
+    }
     Ok(result)
 }
 
@@ -1295,5 +1315,24 @@ mod tests {
         let proba = predict_proba(&forest, &x, 2).unwrap();
         assert!((*proba.get((0, 0)) - 1.3 / 3.0).abs() < 1e-6);
         assert_eq!(predict_class(&forest, &x, 2).unwrap(), vec![1]);
+    }
+}
+
+#[cfg(test)]
+mod compensated_tests {
+    use super::add_compensated;
+
+    #[test]
+    fn compensated_sum_keeps_the_low_bits() {
+        let values = [1e16, 1.0, -1e16, 2.0];
+        let naive: f64 = values.iter().sum();
+        let mut sum = 0.0;
+        let mut correction = 0.0;
+        for value in values {
+            add_compensated(&mut sum, &mut correction, value);
+        }
+        // The plain sum drops the 1.0 next to 1e16; the compensation keeps it.
+        assert_eq!(naive, 2.0);
+        assert_eq!(sum + correction, 3.0);
     }
 }
