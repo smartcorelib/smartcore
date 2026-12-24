@@ -6,12 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- `serde`: seven more parameter structs take a missing field from `Default::default()` (#175). `HuberRegressorParameters`, `RidgeRegressionParameters`, `StandardScalerParameters` and `XGRegressorParameters` did not deserialize at all from data that leaves a field out, for example `{}`, which gave a "missing field" error. `BernoulliNBParameters`, `BernoulliNBSearchParameters` and `LogisticRegressionSearchParameters` deserialized, but took the default of the field type: `alpha` became `0` instead of `1` in `BernoulliNBParameters`, and each search struct became an empty grid instead of a grid of one element, so a grid search over it did nothing. The KNN and DBSCAN parameters still need a `Default` for a distance that is not `Euclidian` (#174). The SVM parameter structs are not part of this change.
-
-### Changed
-- `linear`, `naive_bayes`: `Default` for `LogisticRegressionSearchParameters`, `BernoulliNBParameters` and `BernoulliNBSearchParameters` needs only `T: Number`, which is the bound of the struct. The change is additive, because more target types get `Default`. It also keeps `Deserialize` for every `T: Number`: a struct-level `serde(default)` makes `Deserialize` need `Self: Default`, and these three structs had a `Default` with more bounds than the struct.
-
 ## [0.10.0] - 2026-12-16
 
 ### Added
@@ -20,12 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dataset`: `Display` for `Dataset` prints a bounded `debug_struct` summary (`num_samples`, `num_features`, `feature_names`, `target_names`, and `description`, supporting `{:#}` with no trailing newline) and leaves the `data` and `target` vectors to `Debug` (#77).
 
 ### Changed
+- `linear`, `naive_bayes`: `Default` for `LogisticRegressionSearchParameters`, `BernoulliNBParameters` and `BernoulliNBSearchParameters` needs only `T: Number`, which is the bound of the struct. The change is additive, because more target types get `Default`. It also keeps `Deserialize` for every `T: Number`: a struct-level `serde(default)` makes `Deserialize` need `Self: Default`, and these three structs had a `Default` with more bounds than the struct.
 - Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
 - The optional `lazymatrix` dependency now uses version 0.12 (#586).
 - `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before. `LU::L` returns an `m x k` matrix and `LU::U` a `k x n` matrix, with `k` the smaller of the row and column count, so `L * U` can be formed and equals `P * A` for a rectangular input. Before this change, both returned the shape of the input.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 
 ### Fixed
+- `serde`: seven more parameter structs take a missing field from `Default::default()` (#175). `HuberRegressorParameters`, `RidgeRegressionParameters`, `StandardScalerParameters` and `XGRegressorParameters` did not deserialize at all from data that leaves a field out, for example `{}`, which gave a "missing field" error. `BernoulliNBParameters`, `BernoulliNBSearchParameters` and `LogisticRegressionSearchParameters` deserialized, but took the default of the field type: `alpha` became `0` instead of `1` in `BernoulliNBParameters`, and each search struct became an empty grid instead of a grid of one element, so a grid search over it did nothing. The KNN and DBSCAN parameters still need a `Default` for a distance that is not `Euclidian` (#174). The SVM parameter structs are not part of this change.
 - `linalg`, `algorithm::sort`: `argsort`, `argsort_mut`, `quick_argsort` and `quick_argsort_mut` on an empty array return an empty index list, and on a single-element array return `[0]`. Before this change, the empty case panicked with a subtract overflow on `shape() - 1`.
 - `naive_bayes`: `GaussianNB` replaces a zero variance with 1e-9 times the largest variance of a feature in the training data, the epsilon of scikit-learn `var_smoothing`. Before this change, a feature that was constant in a class made the log-likelihood of that class `NaN`. So `predict` never chose that class, and returned an error when each class had such a feature, for example with the `digits` dataset. `var` returns the new value. Unlike scikit-learn, it does not add the epsilon to the other variances, so models without a zero variance do not change. When every feature is constant, the epsilon is 0 and `predict` still returns an error. A model fitted before this change keeps its zero variances until it is fitted again (#622).
 - `js`: smartcore builds for `wasm32-unknown-unknown` with the `js` feature and without `std_rand`, as `WASM.md` shows, and an unseeded generator gets a 64-bit seed from `getrandom::u64`. Before this change, this build failed in 0.5.0 and later, because smartcore called `getrandom::getrandom`, which `getrandom` 0.3 renamed. The old code also took 1 byte of the seed, so it gave at most 256 different random streams (#619).
