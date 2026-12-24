@@ -672,6 +672,29 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn svr_fit_uses_each_rows_own_diagonal_kernel() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let p = SVRParameters::default().with_kernel(Kernels::linear());
+        let y_hat = SVR::fit(&x, &y, &p).unwrap().predict(&x).unwrap();
+
+        // Reference values from scikit-learn's SVR(kernel="linear", C=1, epsilon=0.1)
+        let expected = [1.1002, 1.9008, 6.0996, 6.9002];
+        assert_eq!(y_hat.len(), expected.len());
+        for (got, want) in y_hat.iter().zip(expected) {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "expected predictions close to {expected:?}, got {y_hat:?}"
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
     fn svr_serde() {
         let x = DenseMatrix::from_2d_array(&[
