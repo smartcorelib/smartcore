@@ -645,6 +645,10 @@ pub trait MutArrayView1<T: Debug + Display + Copy + Sized>:
     where
         T: Number + PartialOrd,
     {
+        // An array with at most one element is already sorted.
+        if self.shape() <= 1 {
+            return (0..self.shape()).collect();
+        }
         let stack_size = 64;
         let mut jstack: i32 = -1;
         let mut l = 0;
@@ -1813,6 +1817,17 @@ mod tests {
             ],
             arr2.argsort()
         );
+    }
+
+    #[test]
+    fn test_argsort_empty_and_single() {
+        let empty: Vec<f64> = vec![];
+        assert_eq!(empty.argsort(), Vec::<usize>::new());
+
+        let mut empty_mut: Vec<f64> = vec![];
+        assert_eq!(empty_mut.argsort_mut(), Vec::<usize>::new());
+
+        assert_eq!(vec![42.0].argsort(), vec![0]);
     }
 
     #[test]

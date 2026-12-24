@@ -15,6 +15,10 @@ impl<T: Num + PartialOrd + Copy> QuickArgSort for Vec<T> {
     }
 
     fn quick_argsort_mut(&mut self) -> Vec<usize> {
+        // A vector with at most one element is already sorted.
+        if self.len() <= 1 {
+            return (0..self.len()).collect();
+        }
         let stack_size = 64;
         let mut jstack = -1;
         let mut l = 0;
@@ -134,6 +138,21 @@ mod tests {
             ],
             arr2.quick_argsort()
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn quick_argsort_empty_and_single() {
+        let empty: Vec<f64> = vec![];
+        assert_eq!(empty.quick_argsort(), Vec::<usize>::new());
+
+        let mut empty_mut: Vec<f64> = vec![];
+        assert_eq!(empty_mut.quick_argsort_mut(), Vec::<usize>::new());
+
+        assert_eq!(vec![42.0].quick_argsort(), vec![0]);
     }
 
     #[cfg_attr(
