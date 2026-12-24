@@ -109,9 +109,9 @@ impl<'a, T: RealNumber + FloatNumber + FloatCore, M: Array2<T>> CosinePair<'a, T
         )
     }
 
-    /// Lazy constructor that skips the Theta(n^2) [`init`] scan.
+    /// Lazy constructor that skips the Theta(n^2) `init` scan.
     ///
-    /// [`query_row_top_k`] and [`query`] work unchanged because they
+    /// [`Self::query_row_top_k`] and [`Self::query`] work unchanged because they
     /// recompute distances on the fly from `samples`, `row_norms`, and
     /// `parameters`.  Methods that depend on the precomputed `distances` /
     /// `neighbours` fields (`closest_pair`, `ordered_pairs`, `query_row`,

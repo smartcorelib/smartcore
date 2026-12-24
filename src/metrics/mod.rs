@@ -122,7 +122,7 @@ pub struct ClusterMetrics<T> {
 }
 
 impl<T: Number> ClassificationMetrics<T> {
-    /// Recall, see [recall](recall/index.html).
+    /// Recall, see [`mod@recall`].
     ///
     /// Works with float and integer labels, e.g. the ordered integer labels
     /// accepted by `RandomForestClassifier::fit`.
@@ -131,7 +131,7 @@ impl<T: Number> ClassificationMetrics<T> {
         recall::Recall::new()
     }
 
-    /// Precision, see [precision](precision/index.html).
+    /// Precision, see [`mod@precision`].
     ///
     /// Works with float and integer labels, e.g. the ordered integer labels
     /// accepted by `RandomForestClassifier::fit`.
@@ -159,7 +159,7 @@ impl<T: Number + FloatNumber + PartialOrd> ClassificationMetrics<T> {
 }
 
 impl<T: Number + Ord> ClassificationMetricsOrd<T> {
-    /// Accuracy score, see [accuracy](accuracy/index.html).
+    /// Accuracy score, see [`mod@accuracy`].
     #[must_use]
     pub fn accuracy() -> accuracy::Accuracy<T> {
         accuracy::Accuracy::new()
@@ -194,7 +194,7 @@ impl<T: Number + Ord> ClusterMetrics<T> {
     }
 }
 
-/// Function that calculated accuracy score, see [accuracy](accuracy/index.html).
+/// Calculate the accuracy score. See [`mod@accuracy`].
 /// * `y_true` - cround truth (correct) labels
 /// * `y_pred` - predicted labels, as returned by a classifier.
 pub fn accuracy<T: Number + Ord, V: ArrayView1<T>>(y_true: &V, y_pred: &V) -> f64 {
@@ -202,7 +202,7 @@ pub fn accuracy<T: Number + Ord, V: ArrayView1<T>>(y_true: &V, y_pred: &V) -> f6
     obj.get_score(y_true, y_pred)
 }
 
-/// Calculated recall score, see [recall](recall/index.html)
+/// Calculate the recall score. See [`mod@recall`].
 /// * `y_true` - cround truth (correct) labels.
 /// * `y_pred` - predicted labels, as returned by a classifier.
 ///
@@ -213,7 +213,7 @@ pub fn recall<T: Number, V: ArrayView1<T>>(y_true: &V, y_pred: &V) -> f64 {
     obj.get_score(y_true, y_pred)
 }
 
-/// Calculated precision score, see [precision](precision/index.html).
+/// Calculate the precision score. See [`mod@precision`].
 /// * `y_true` - cround truth (correct) labels.
 /// * `y_pred` - predicted labels, as returned by a classifier.
 ///

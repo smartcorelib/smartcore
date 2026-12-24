@@ -77,7 +77,7 @@ impl<X, Y> fmt::Display for Dataset<X, Y> {
 
 // Running this in wasm throws: operation not supported on this platform.
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-#[expect(dead_code)]
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn serialize_data<X: Number + RealNumber, Y: RealNumber>(
     dataset: &Dataset<X, Y>,
     filename: &str,

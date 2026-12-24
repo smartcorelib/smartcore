@@ -30,7 +30,7 @@ impl<T: Debug + Display + Copy> DenseMatrix<T> {
     ///
     /// # Notes
     ///
-    /// [`ndarray::Array2::iter`] always yields elements in logical row-major
+    /// `ndarray::Array2::iter` always yields elements in logical row-major
     /// order, independent of whether the source is C- or Fortran-ordered. This
     /// invariant makes transposed-layout conversion correct.
     ///

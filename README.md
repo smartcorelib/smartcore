@@ -51,13 +51,15 @@ Optional features (examples):
 
 - datasets
 - serde
-- ndarray-bindings (deprecated in favor of ndarray-only support per recent changes)
+- ndarray-bindings (support for `ndarray` arrays)
 
 Check Cargo.toml for available features and compatibility notes.
 
 ## Compatibility in 0.10.0
 
 Integer distances now convert each input to `f64` before subtraction. Distinct integers above 2^53 can give a distance of zero. Trees trained with missing feature values can give different predictions. See [CHANGELOG.md](CHANGELOG.md) for details.
+
+`DBSCAN::predict` now returns noise (`0`) for samples with no neighbours. `evd(false)` sorts eigenvalues by descending real part and keeps conjugate pairs together. Fit existing `GaussianNB` models again to apply the zero-variance correction.
 
 ### Feature change in 0.7.0
 

@@ -3,7 +3,7 @@
 //! This module provides utilities for defining and iterating over grid search parameter spaces
 //! for Support Vector Regression (SVR) models in [smartcore](https://github.com/smartcorelib/smartcore).
 //!
-//! The main struct, [`SVRSearchParameters`], allows users to specify multiple values for each
+//! The main struct, [`crate::svm::search::svr_params::SVRSearchParameters`], allows users to specify multiple values for each
 //! SVR hyperparameter (epsilon, regularization parameter C, tolerance, and kernel function).
 //! The provided iterator yields all possible combinations (the Cartesian product) of these parameters,
 //! enabling exhaustive grid search for hyperparameter tuning.
@@ -30,7 +30,7 @@
 //!
 //!
 //! ## Note
-//! This module is intended for use with smartcore version 0.4 or later. The API is not compatible with older versions[1].
+//! This module is intended for use with smartcore version 0.4 or later. The API is not compatible with older versions.
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
