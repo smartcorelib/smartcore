@@ -284,8 +284,10 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> KMeans<TX, TY, X, Y> 
         }
 
         for i in 0..parameters.k {
-            for j in 0..d {
-                centroids[i][j] /= size[i] as f64;
+            if size[i] > 0 {
+                for j in 0..d {
+                    centroids[i][j] /= size[i] as f64;
+                }
             }
         }
 
@@ -558,5 +560,26 @@ mod tests {
         let search: KMeansSearchParameters = serde_json::from_str("{}").unwrap();
         assert_eq!(search.k, vec![2]);
         assert_eq!(search.max_iter, vec![100]);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_empty_cluster() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[5., 5.], &[5., 5.]]).unwrap();
+        let kmeans: KMeans<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            KMeans::fit(&x, KMeansParameters::default().with_k(3)).unwrap();
+
+        assert!(kmeans.centroids.iter().flatten().all(|c| c.is_finite()));
+
+        #[cfg(feature = "serde")]
+        {
+            let json = serde_json::to_string(&kmeans).unwrap();
+            let loaded: KMeans<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+                serde_json::from_str(&json).unwrap();
+            assert_eq!(kmeans, loaded);
+        }
     }
 }
