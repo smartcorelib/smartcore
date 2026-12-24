@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `linalg`: `DenseMatrix::new` and `DenseMatrix::from_2d_vec` use checked multiplication for `nrows * ncols` so overflowing dimensions return `Err(Failed)` instead of panicking (#460).
 - `ensemble`: `RandomForestRegressor` and `ExtraTreesRegressor` accumulate tree predictions and compute their mean in `f64` before converting once to the target type (#607). Before this change, each tree prediction was truncated to the target type before summing, biasing integer-target predictions downward and risking overflow for narrow integer types or large tree counts.
 - `svm`: `SVC::fit`, `MultiClassSVC::fit` and `SVR::fit` return the kernel error when a kernel parameter is not set (for example, `Kernels::rbf()` without `with_gamma()`). `SVC::fit` and `MultiClassSVC::fit` return an error when `C` is not > 0. Before this change, these inputs caused a panic.
+- `svm`: `SVR::fit` uses `K(x_i, x_i)` of each training row in the optimizer. Before this change, it used one value for every row, computed from the first values of the whole matrix. This changes the fitted model for kernels where `K(x, x)` is not constant (linear, polynomial, sigmoid): on some inputs the old fit was far from the targets (for example, it predicted 4.0 for each row of `y = [1, 2, 6, 7]`). RBF fits do not change.
 
 ## [0.9.1] - 2026-12-16
 

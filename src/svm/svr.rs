@@ -340,15 +340,13 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
 
         let mut support_vectors: Vec<SupportVector<T>> = Vec::with_capacity(n);
 
-        // initialize support vectors with kernel value (k)
+        // initialize support vectors with kernel value k = K(x_i, x_i)
         for i in 0..n {
-            let k = parameters.kernel.as_ref().unwrap().apply(
-                &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-            )?;
+            let x_i = Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m);
+            let k = parameters.kernel.as_ref().unwrap().apply(&x_i, &x_i)?;
             support_vectors.push(SupportVector::<T>::new(
                 i,
-                Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m),
+                x_i,
                 T::from(*y.get(i)).unwrap(),
                 parameters.eps,
                 k,
@@ -761,5 +759,30 @@ mod tests {
         let parameters = SVRParameters::default().with_kernel(Kernels::rbf());
         let expected = Failed::because(FailedError::ParametersError, "gamma not set");
         assert_eq!(SVR::fit(&x, &y, &parameters).err(), Some(expected));
+    }
+
+    /// `y = x_0` exactly, so the fit should keep every point within `eps`
+    /// (plus the stopping tolerance) of its target. The optimizer used the
+    /// first values of the whole matrix for K(x_i, x_i), and predicted 4.0
+    /// for every row.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svr_fit_keeps_points_in_the_epsilon_tube() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let parameters = SVRParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_eps(0.1)
+            .with_c(10.0);
+        let y_hat = SVR::fit(&x, &y, &parameters)
+            .and_then(|svr| svr.predict(&x))
+            .unwrap();
+        for (p, t) in y_hat.iter().zip(y.iter()) {
+            assert!((p - t).abs() <= 0.1 + 1e-2, "predicted {p} for target {t}");
+        }
     }
 }
