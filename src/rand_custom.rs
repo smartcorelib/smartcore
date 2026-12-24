@@ -16,17 +16,10 @@ pub fn get_rng_impl(seed: Option<u64>) -> RngImpl {
                     // FIX: rand 0.10 no longer re-exports RngCore at root;
                     //      import rand::Rng (supertrait) instead so next_u64() resolves
                     RngImpl::seed_from_u64(rand::rng().next_u64())
+                } else if #[cfg(all(feature = "js", target_arch = "wasm32"))] {
+                    RngImpl::seed_from_u64(getrandom::u64().unwrap())
                 } else {
-                    // no std_random feature build, use getrandom
-                    #[cfg(feature = "js")]
-                    {
-                        RngImpl::seed_from_u64(getrandom::u64().unwrap())
-                    }
-                    #[cfg(not(feature = "js"))]
-                    {
-                        // Using 0 as default seed
-                        RngImpl::seed_from_u64(0)
-                    }
+                    RngImpl::seed_from_u64(0)
                 }
             }
         }
@@ -68,9 +61,7 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn none_seed_returns_usable_rng() {
-        // unseeded path: on non-wasm this uses OS entropy (rand::rng() under
-        // std_rand, or getrandom/zero-seed otherwise). Excluded on bare wasm
-        // because OS entropy is unavailable without a host shim.
+        // Native builds use OS entropy with std_rand and seed zero otherwise.
         let mut r = get_rng_impl(None);
         let _ = r.next_u64();
     }
