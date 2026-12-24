@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `linalg`: `ArrayView1::mean_by` converts each value to `f64` before it sums. Before this change, it summed in the input type, so integer inputs could overflow: for `u8` targets `[200, 210, 220, 230]`, the mean was 23 instead of 215 in release builds, and debug builds panicked. This affects `RidgeRegression`, `Lasso` and `ElasticNet` fits with integer targets. For `f32` inputs, the mean can change in the last bits, and integers above 2^53 lose precision in the conversion.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

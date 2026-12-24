@@ -338,7 +338,7 @@ pub trait ArrayView1<T: Debug + Display + Copy + Sized>: Array<T, usize> {
     where
         T: Number,
     {
-        self.sum().to_f64().unwrap() / self.shape() as f64
+        self.iterator(0).map(|v| v.to_f64().unwrap()).sum::<f64>() / self.shape() as f64
     }
 }
 
@@ -1843,6 +1843,13 @@ mod tests {
         let m = vec![1, 2, 3];
 
         assert_eq!(m.mean_by(), 2.0);
+    }
+
+    #[test]
+    fn test_vec_mean_narrow_integers() {
+        // The sums (860 and -300) do not fit u8 and i8.
+        assert_eq!(vec![200u8, 210, 220, 230].mean_by(), 215.0);
+        assert_eq!(vec![-100i8, -100, -100].mean_by(), -100.0);
     }
 
     #[test]
