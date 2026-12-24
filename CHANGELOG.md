@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `cluster`: `DBSCAN::predict` returns `0` (noise) for a sample that has no training point within `eps`. Before this change, it returned `1`, the label of the first cluster.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
