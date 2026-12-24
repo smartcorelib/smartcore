@@ -342,18 +342,16 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
 
         // initialize support vectors with kernel value (k)
         for i in 0..n {
+            let x_i = Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m);
             let k = parameters
                 .kernel
                 .as_ref()
                 .unwrap()
-                .apply(
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                )
+                .apply(&x_i, &x_i)
                 .unwrap();
             support_vectors.push(SupportVector::<T>::new(
                 i,
-                Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m),
+                x_i,
                 T::from(*y.get(i)).unwrap(),
                 parameters.eps,
                 k,
@@ -672,6 +670,25 @@ mod tests {
         let t = mean_squared_error(&y_hat, &y);
         println!("{t:?}");
         assert!(t < 2.5);
+    }
+
+    #[test]
+    fn svr_fit_uses_each_rows_own_diagonal_kernel() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let p = SVRParameters::default().with_kernel(Kernels::linear());
+        let y_hat = SVR::fit(&x, &y, &p).unwrap().predict(&x).unwrap();
+        println!("y_hat = {y_hat:?}");
+
+        // Reference values from scikit-learn's SVR(kernel="linear", C=1, epsilon=0.1)
+        let expected = [1.1002, 1.9008, 6.0996, 6.9002];
+        for (got, want) in y_hat.iter().zip(expected) {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "expected predictions close to {expected:?}, got {y_hat:?}"
+            );
+        }
     }
 
     #[cfg_attr(
