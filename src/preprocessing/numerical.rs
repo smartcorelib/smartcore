@@ -27,7 +27,7 @@
 //!     ]).unwrap()
 //! );
 //! ```
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 use crate::api::{Transformer, UnsupervisedEstimator};
 use crate::error::{Failed, FailedError};

@@ -1,7 +1,7 @@
-use std::fmt;
-use std::fmt::{Debug, Display};
-use std::ops::Neg;
-use std::ops::Range;
+use core::fmt;
+use core::fmt::{Debug, Display};
+use core::ops::Neg;
+use core::ops::Range;
 
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;

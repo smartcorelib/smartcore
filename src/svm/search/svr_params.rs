@@ -39,7 +39,7 @@ use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 use crate::numbers::realnum::RealNumber;
 use crate::svm::{Kernels, svr};
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 /// ## SVR grid search parameters
 /// A struct representing a grid of hyperparameters for SVR grid search in smartcore.
