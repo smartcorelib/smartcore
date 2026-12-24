@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `cluster`: `KMeans::fit` no longer gives `NaN` centroids when `k` is larger than the number of distinct rows. Before this change, a model that was saved as JSON in this state could not be loaded (#628).
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
