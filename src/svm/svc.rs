@@ -1567,7 +1567,9 @@ mod tests {
         let y: Vec<i32> = vec![-1, -1, 1, 1];
         let kernels = [
             (Kernels::rbf(), "gamma not set"),
+            (Kernels::polynomial(), "degree not set"),
             (Kernels::polynomial().with_gamma(0.5), "degree not set"),
+            (Kernels::polynomial().with_degree(2.0), "gamma not set"),
             (Kernels::sigmoid(), "gamma not set"),
         ];
         for (kernel, msg) in kernels {
