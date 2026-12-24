@@ -78,6 +78,7 @@ use crate::optimization::first_order::lbfgs::LBFGS;
 
 /// Huber regression parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct HuberRegressorParameters<T: FloatNumber + RealNumber> {

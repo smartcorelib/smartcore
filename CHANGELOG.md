@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `serde`: seven more parameter structs take a missing field from `Default::default()` (#175). `HuberRegressorParameters`, `RidgeRegressionParameters`, `StandardScalerParameters` and `XGRegressorParameters` did not deserialize at all from data that leaves a field out, for example `{}`, which gave a "missing field" error. `BernoulliNBParameters`, `BernoulliNBSearchParameters` and `LogisticRegressionSearchParameters` deserialized, but took the default of the field type: `alpha` became `0` instead of `1` in `BernoulliNBParameters`, and each search struct became an empty grid instead of a grid of one element, so a grid search over it did nothing. The KNN and DBSCAN parameters still need a `Default` for a distance that is not `Euclidian` (#174). The SVM parameter structs are not part of this change.
+
+### Changed
+- `linear`, `naive_bayes`: `Default` for `LogisticRegressionSearchParameters`, `BernoulliNBParameters` and `BernoulliNBSearchParameters` needs only `T: Number`, which is the bound of the struct. The change is additive, because more target types get `Default`. It also keeps `Deserialize` for every `T: Number`: a struct-level `serde(default)` makes `Deserialize` need `Self: Default`, and these three structs had a `Default` with more bounds than the struct.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
