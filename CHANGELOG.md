@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `model_selection`: `RFE` (Recursive Feature Elimination), which repeatedly fits an estimator, ranks its features and drops the weakest until the requested number remains (#61). It matches scikit-learn's `RFE`: `ranking()` gives 1 to kept features and higher numbers to features dropped earlier, and `n_features_to_select = None` keeps half of the features (rounded down, at least one). `FeatureWeights` is implemented for `LinearRegression`, `RidgeRegression`, `Lasso`, `ElasticNet`, `HuberRegressor` and `LogisticRegression` from their `coefficients()`. `RFE` keeps the estimator refit on the selected features, and `RFE::predict` transforms the input before it predicts.
+
 ## [0.10.0] - 2026-12-16
 
 ### Changed
