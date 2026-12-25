@@ -137,11 +137,18 @@ fn subset_columns<T: Number, M: Array2<T>>(x: &M, columns: &[usize]) -> M {
 }
 
 /// Sort positions by ascending weight, breaking ties by position so the
-/// elimination order is deterministic. NaN weights compare after every finite
-/// weight, so a NaN weight does not cause a panic.
+/// elimination order is deterministic. NaN weights compare after every
+/// non-NaN weight, regardless of their sign bit, so a NaN weight does not
+/// cause a panic.
 fn weakest_first(weights: &[f64]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..weights.len()).collect();
-    order.sort_by(|&a, &b| weights[a].total_cmp(&weights[b]).then(a.cmp(&b)));
+    order.sort_by(|&a, &b| {
+        weights[a]
+            .is_nan()
+            .cmp(&weights[b].is_nan())
+            .then_with(|| weights[a].total_cmp(&weights[b]))
+            .then(a.cmp(&b))
+    });
     order
 }
 
@@ -286,14 +293,24 @@ where
     }
 
     /// Keep only the selected columns of a matrix.
-    pub fn transform<T: Number, M: Array2<T>>(&self, x: &M) -> M {
+    ///
+    /// Returns an error if `x` does not have the number of columns seen
+    /// during [`RFE::fit`].
+    pub fn transform<T: Number, M: Array2<T>>(&self, x: &M) -> Result<M, Failed> {
+        let (_, n_features) = x.shape();
+        if n_features != self.n_features {
+            return Err(Failed::transform(&format!(
+                "Expected {} columns, but got {} columns instead.",
+                self.n_features, n_features
+            )));
+        }
         let columns: Vec<usize> = self
             .support
             .iter()
             .enumerate()
             .filter_map(|(idx, kept)| kept.then_some(idx))
             .collect();
-        subset_columns(x, &columns)
+        Ok(subset_columns(x, &columns))
     }
 }
 
@@ -394,7 +411,7 @@ where
     /// The selected features are taken from `x`, as in [`RFE::transform`], and
     /// passed to the fitted estimator.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
-        let reduced = self.transform(x);
+        let reduced = self.transform(x)?;
         self.estimator.predict(&reduced)
     }
 }
@@ -408,7 +425,7 @@ where
     E: SupervisedEstimator<X, Y, P> + FeatureWeights + Predictor<X, Y>,
 {
     fn predict(&self, x: &X) -> Result<Y, Failed> {
-        let reduced = self.transform(x);
+        let reduced = self.transform(x)?;
         self.estimator.predict(&reduced)
     }
 }
@@ -416,6 +433,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::FailedError;
     use crate::linalg::basic::arrays::{Array, MutArray};
     use crate::linalg::basic::matrix::DenseMatrix;
     use crate::linear::elastic_net::ElasticNetParameters;
@@ -520,7 +538,7 @@ mod tests {
 
         assert_eq!(rfe.support(), &[false, false, true, true]);
         assert_eq!(rfe.ranking(), &[3, 2, 1, 1]);
-        let reduced = rfe.transform(&x);
+        let reduced = rfe.transform(&x).unwrap();
         assert_eq!(reduced.shape(), (3, 2));
     }
 
@@ -546,7 +564,7 @@ mod tests {
     #[test]
     fn nan_weights_do_not_panic() {
         let mut weights: Vec<f64> = (0..40).map(|i| i as f64).collect();
-        weights[5] = f64::NAN;
+        weights[5] = -f64::NAN;
         weights[25] = f64::NAN;
 
         let order = weakest_first(&weights);
@@ -555,6 +573,9 @@ mod tests {
         assert_eq!(sorted, (0..40).collect::<Vec<_>>());
         let expected_finite: Vec<usize> = (0..40).filter(|&i| i != 5 && i != 25).collect();
         assert_eq!(&order[..38], expected_finite.as_slice());
+        let mut last_two = order[38..].to_vec();
+        last_two.sort_unstable();
+        assert_eq!(last_two, vec![5, 25]);
 
         let mut x = DenseF64::zeros(2, 40);
         for (col, &weight) in weights.iter().enumerate() {
@@ -615,6 +636,39 @@ mod tests {
     }
 
     #[test]
+    fn rejects_transform_and_predict_with_wrong_column_count() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 0.0, 0.0, 0.0],
+            &[0.0, 1.0, 0.0, 0.0],
+            &[0.0, 0.0, 1.0, 0.0],
+            &[0.0, 0.0, 0.0, 1.0],
+        ])
+        .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 3.0, 4.0];
+        let rfe: RFE<f64, f64, DenseF64, VectorF64, _, _> = RFE::fit(
+            &x,
+            &y,
+            IndexEstimator { seen: Vec::new() },
+            IndexParameters,
+            RFEParameters::default().with_n_features_to_select(Some(2)),
+        )
+        .unwrap();
+
+        for n_cols in [3, 5] {
+            let wrong = DenseF64::zeros(4, n_cols);
+            let err = rfe.transform(&wrong).unwrap_err();
+            assert_eq!(err.error(), FailedError::TransformFailed);
+            assert!(err.to_string().contains(&format!(
+                "Expected 4 columns, but got {n_cols} columns instead."
+            )));
+            let err = rfe.predict(&wrong).unwrap_err();
+            assert_eq!(err.error(), FailedError::TransformFailed);
+            let err = Predictor::predict(&rfe, &wrong).unwrap_err();
+            assert_eq!(err.error(), FailedError::TransformFailed);
+        }
+    }
+
+    #[test]
     fn fits_and_predicts_with_linear_regression() {
         let x = DenseMatrix::from_2d_array(&[
             &[1.0, 0.0, 0.0, 0.0],
@@ -643,7 +697,7 @@ mod tests {
         assert!((*rfe.estimator().coefficients().get((1, 0)) - 2.0).abs() < 1e-8);
         let y_hat = rfe.predict(&x).unwrap();
         assert!(y_hat.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-8));
-        let reduced = rfe.transform(&x);
+        let reduced = rfe.transform(&x).unwrap();
         let y_hat: Vec<f64> = Predictor::predict(&rfe, &x).unwrap();
         assert_eq!(reduced.shape(), (8, 2));
         assert!(y_hat.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-8));
