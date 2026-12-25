@@ -119,9 +119,11 @@ use crate::rand_custom::get_rng_impl;
 // TODO: fix this module
 // pub(crate) mod hyper_tuning;
 pub(crate) mod kfold;
+pub mod rfe;
 
 // pub use hyper_tuning::{GridSearchCV, GridSearchCVParameters};
 pub use kfold::{KFold, KFoldIter};
+pub use rfe::{FeatureWeights, RFE, RFEParameters};
 
 /// An interface for the K-Folds cross-validator
 pub trait BaseKFold {
