@@ -32,9 +32,9 @@
 //!
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 10.3.2 Hierarchical Clustering](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //! * ["The Elements of Statistical Learning", Hastie T., Tibshirani R., Friedman J., 14.3.12 Hierarchical Clustering](https://hastie.su.domains/ElemStatLearn/)
+//! * ["Minimum Spanning Trees and Single Linkage Cluster Analysis", Gower J.C., Ross G.J.S., 1969](https://doi.org/10.2307/2346439)
 
 use core::marker::PhantomData;
-use std::collections::HashMap;
 
 use crate::api::UnsupervisedEstimator;
 use crate::error::{Failed, FailedError};
@@ -70,9 +70,8 @@ impl Default for AgglomerativeClusteringParameters {
 ///
 /// This implementation uses single-linkage clustering, which is mathematically
 /// equivalent to finding the Minimum Spanning Tree (MST) of the data points.
-/// The core logic is an efficient implementation of Kruskal's algorithm, which
-/// processes all pairwise distances in increasing order and uses a Disjoint
-/// Set Union (DSU) data structure to track cluster membership.
+/// The MST is built with Prim's algorithm, so the memory use is linear in the
+/// number of samples.
 #[derive(Debug)]
 pub struct AgglomerativeClustering<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> {
     /// The cluster label assigned to each sample.
@@ -92,6 +91,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> AgglomerativeClusteri
     ///
     /// # Returns
     /// A `Result` containing the fitted model with cluster labels, or an error if
+    /// `n_clusters` is greater than the number of samples or a distance is `NaN`.
     pub fn fit(data: &X, parameters: AgglomerativeClusteringParameters) -> Result<Self, Failed> {
         let (num_samples, _) = data.shape();
         let n_clusters = parameters.n_clusters;
@@ -104,76 +104,52 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> AgglomerativeClusteri
             ));
         }
 
-        let mut distance_pairs = Vec::new();
-        for i in 0..num_samples {
-            for j in (i + 1)..num_samples {
-                let distance: f64 = data
-                    .get_row(i)
+        // Prim's algorithm: `nearest[j]` is the shortest edge from sample `j` to the tree.
+        let mut nearest = vec![(f64::INFINITY, 0); num_samples];
+        let mut outside: Vec<usize> = (1..num_samples).collect();
+        let mut edges = Vec::with_capacity(outside.len());
+        let mut last = 0;
+        while !outside.is_empty() {
+            let row = data.get_row(last);
+            for &j in &outside {
+                // Not squared, so that rounding gives the same ties as in scikit-learn.
+                let distance = row
                     .iterator(0)
                     .zip(data.get_row(j).iterator(0))
                     .map(|(&a, &b)| (a.to_f64().unwrap() - b.to_f64().unwrap()).powi(2))
-                    .sum::<f64>();
-
-                distance_pairs.push((distance, i, j));
-            }
-        }
-        distance_pairs.sort_unstable_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
-        let mut parent = HashMap::new();
-        let mut children = HashMap::new();
-        for i in 0..num_samples {
-            parent.insert(i, i);
-            children.insert(i, vec![i]);
-        }
-
-        let mut merge_history = Vec::new();
-        let num_merges_needed = num_samples - 1;
-
-        while merge_history.len() < num_merges_needed {
-            let (_, p1, p2) = distance_pairs.pop().unwrap();
-
-            let root1 = parent[&p1];
-            let root2 = parent[&p2];
-
-            if root1 != root2 {
-                let root2_children = children.remove(&root2).unwrap();
-                for child in root2_children.iter() {
-                    parent.insert(*child, root1);
+                    .sum::<f64>()
+                    .sqrt();
+                if distance.is_nan() {
+                    return Err(Failed::fit("The distance between two samples is NaN."));
                 }
-                let root1_children = children.get_mut(&root1).unwrap();
-                root1_children.extend(root2_children);
-                merge_history.push((root1, root2));
+                if distance < nearest[j].0 {
+                    nearest[j] = (distance, last);
+                }
+            }
+            last = *outside
+                .iter()
+                .min_by(|&&a, &&b| nearest[a].0.total_cmp(&nearest[b].0))
+                .unwrap();
+            outside.retain(|&j| j != last);
+            let (distance, i) = nearest[last];
+            edges.push((distance, i.min(last), i.max(last)));
+        }
+        // The sort is stable: equal distances merge in the order of the tree.
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut labels: Vec<usize> = (0..num_samples).collect();
+        for &(_, i, j) in &edges[..num_samples - n_clusters] {
+            let (kept, merged) = (labels[i], labels[j]);
+            for label in labels.iter_mut().filter(|label| **label == merged) {
+                *label = kept;
             }
         }
-
-        let mut clusters = HashMap::new();
-        let mut assignments = HashMap::new();
-
-        for i in 0..num_samples {
-            clusters.insert(i, vec![i]);
-            assignments.insert(i, i);
-        }
-
-        let merges_to_apply = num_samples - n_clusters;
-
-        for (root1, root2) in merge_history[0..merges_to_apply].iter() {
-            let root1_cluster = assignments[root1];
-            let root2_cluster = assignments[root2];
-
-            let root2_assignments = clusters.remove(&root2_cluster).unwrap();
-            for assignment in root2_assignments.iter() {
-                assignments.insert(*assignment, root1_cluster);
-            }
-            let root1_assignments = clusters.get_mut(&root1_cluster).unwrap();
-            root1_assignments.extend(root2_assignments);
-        }
-
-        let mut labels: Vec<usize> = (0..num_samples).map(|_| 0).collect();
-        let mut cluster_keys: Vec<&usize> = clusters.keys().collect();
-        cluster_keys.sort();
-        for (i, key) in cluster_keys.into_iter().enumerate() {
-            for index in clusters[key].iter() {
-                labels[*index] = i;
-            }
+        // Number the clusters from 0.
+        let mut clusters = labels.clone();
+        clusters.sort_unstable();
+        clusters.dedup();
+        for label in &mut labels {
+            *label = clusters.binary_search(label).unwrap();
         }
         Ok(AgglomerativeClustering {
             labels,
@@ -272,6 +248,41 @@ mod tests {
         assert_ne!(label_b, label_c);
         assert_ne!(label_b, label_d);
         assert_ne!(label_c, label_d);
+    }
+
+    #[test]
+    fn test_chain() {
+        // Samples 1, 2 and 4 are a chain. The groups are those of scikit-learn 1.9.1.
+        let x = DenseMatrix::from_2d_array(&[&[10.0], &[3.0], &[1.0], &[18.0], &[6.0]]).unwrap();
+        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(3);
+        let clustering =
+            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters)
+                .unwrap();
+
+        assert_eq!(clustering.labels, vec![0, 1, 1, 2, 1]);
+    }
+
+    #[test]
+    fn test_equal_distances() {
+        // Samples 1 and 2 are equally far from sample 0, but their squared distances round
+        // differently. The groups are those of scikit-learn 1.9.1.
+        let x = DenseMatrix::from_2d_array(&[&[0.3, 0.3], &[0.1, 0.5], &[0.1, 0.1]]).unwrap();
+        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(2);
+        let clustering =
+            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters)
+                .unwrap();
+
+        assert_eq!(clustering.labels, vec![0, 0, 1]);
+    }
+
+    #[test]
+    fn test_error_on_nan() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0], &[f64::NAN], &[2.0]]).unwrap();
+        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(2);
+        let result =
+            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters);
+
+        assert!(result.is_err());
     }
 
     #[test]
