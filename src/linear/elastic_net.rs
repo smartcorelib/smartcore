@@ -238,7 +238,7 @@ impl Iterator for ElasticNetSearchParametersIterator {
             #[cfg(feature = "lazy-normalization")]
             lazy_normalization: self.lasso_regression_search_parameters.lazy_normalization,
             alpha: self.lasso_regression_search_parameters.alpha[self.current_alpha],
-            l1_ratio: self.lasso_regression_search_parameters.alpha[self.current_l1_ratio],
+            l1_ratio: self.lasso_regression_search_parameters.l1_ratio[self.current_l1_ratio],
             normalize: self.lasso_regression_search_parameters.normalize[self.current_normalize],
             tol: self.lasso_regression_search_parameters.tol[self.current_tol],
             max_iter: self.lasso_regression_search_parameters.max_iter[self.current_max_iter],
@@ -867,6 +867,34 @@ mod tests {
         assert_eq!(next.alpha, 1.);
         assert_eq!(next.max_iter, 100);
         assert!(iter.next().is_none());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn search_parameters_l1_ratio() {
+        let parameters = ElasticNetSearchParameters {
+            alpha: vec![0.1, 1.0],
+            l1_ratio: vec![0.2, 0.5, 0.8],
+            ..Default::default()
+        };
+        let pairs: Vec<_> = parameters
+            .into_iter()
+            .map(|p| (p.alpha, p.l1_ratio))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (0.1, 0.2),
+                (1.0, 0.2),
+                (0.1, 0.5),
+                (1.0, 0.5),
+                (0.1, 0.8),
+                (1.0, 0.8)
+            ]
+        );
     }
 
     #[cfg_attr(
