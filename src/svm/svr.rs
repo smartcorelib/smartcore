@@ -779,9 +779,18 @@ mod tests {
         let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
             .unwrap();
         let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
-        let parameters = SVRParameters::default().with_kernel(Kernels::rbf());
-        let expected = Failed::because(FailedError::ParametersError, "gamma not set");
-        assert_eq!(SVR::fit(&x, &y, &parameters).err(), Some(expected));
+        let kernels = [
+            (Kernels::rbf(), "gamma not set"),
+            (Kernels::polynomial(), "degree not set"),
+            (Kernels::polynomial().with_gamma(0.5), "degree not set"),
+            (Kernels::polynomial().with_degree(2.0), "gamma not set"),
+            (Kernels::sigmoid(), "gamma not set"),
+        ];
+        for (kernel, msg) in kernels {
+            let parameters = SVRParameters::default().with_kernel(kernel);
+            let expected = Failed::because(FailedError::ParametersError, msg);
+            assert_eq!(SVR::fit(&x, &y, &parameters).err(), Some(expected));
+        }
     }
 
     /// `y = x_0` exactly, so the fit should keep every point within `eps`
