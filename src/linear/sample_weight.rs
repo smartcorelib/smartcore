@@ -11,7 +11,7 @@
 //! ## References:
 //!
 //! * Kutner M.H., Nachtsheim C.J., Neter J., Li W., "Applied Linear Statistical Models", 5th ed., section 11.1, Weighted Least Squares.
-use std::cell::Cell;
+use core::cell::Cell;
 
 use crate::api::validate_sample_weights;
 use crate::error::Failed;

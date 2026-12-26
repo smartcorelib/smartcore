@@ -60,9 +60,9 @@
 //! * [scikit-learn `HuberRegressor`](https://scikit-learn.org/stable/modules/generated/sklearn.linear_model.HuberRegressor.html)
 //!
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::cmp::Ordering;
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::cmp::Ordering;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -78,6 +78,7 @@ use crate::optimization::first_order::lbfgs::LBFGS;
 
 /// Huber regression parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct HuberRegressorParameters<T: FloatNumber + RealNumber> {

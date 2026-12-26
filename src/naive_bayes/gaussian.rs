@@ -22,7 +22,7 @@
 //! let nb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
 //! let y_hat = nb.predict(&x).unwrap();
 //! ```
-use std::fmt;
+use core::fmt;
 
 use num_traits::Unsigned;
 
@@ -235,10 +235,24 @@ impl<TY: Number + Ord + Unsigned> GaussianNBDistribution<TY> {
             })
             .collect();
 
-        let (var, theta): (Vec<Vec<f64>>, Vec<Vec<f64>>) = subdataset
+        let (mut var, theta): (Vec<Vec<f64>>, Vec<Vec<f64>>) = subdataset
             .iter()
             .map(|data| (data.variance(0), data.mean_by(0)))
             .unzip();
+
+        // A zero variance makes the log-likelihood NaN. Replace it with the epsilon of
+        // scikit-learn `var_smoothing`: 1e-9 times the largest variance of a feature.
+        // When every feature is constant, that largest variance is 0, so use 1e-9
+        // itself as an absolute fallback.
+        let max_variance = x.variance(0).into_iter().fold(0f64, f64::max);
+        let epsilon = if max_variance > 0f64 {
+            1e-9 * max_variance
+        } else {
+            1e-9
+        };
+        for v in var.iter_mut().flatten().filter(|v| **v == 0f64) {
+            *v = epsilon;
+        }
 
         Ok(Self {
             class_labels,
@@ -252,7 +266,7 @@ impl<TY: Number + Ord + Unsigned> GaussianNBDistribution<TY> {
     /// Calculate probability of x equals to a value of a Gaussian distribution given its mean and its
     /// variance.
     fn calculate_log_probability(&self, value: f64, mean: f64, variance: f64) -> f64 {
-        let pi = std::f64::consts::PI;
+        let pi = core::f64::consts::PI;
         -((value - mean).powf(2.0) / (2.0 * variance))
             - (2.0 * pi).ln() / 2.0
             - (variance).ln() / 2.0
@@ -368,6 +382,8 @@ impl<TX: Number + RealNumber, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Arr
 
     /// Variance of each feature per class
     /// Returns a 2d vector of shape (n_classes, n_features).
+    /// `fit` replaces a zero variance with 1e-9 times the largest variance of a feature in the training data.
+    /// When every feature is constant in the training data, the largest variance is 0, so `fit` replaces zero variances with the absolute fallback value 1e-9 instead, and `predict` returns the majority class rather than an error.
     #[must_use]
     pub fn var(&self) -> &Vec<Vec<f64>> {
         &self.inner.as_ref().unwrap().distribution.var
@@ -457,6 +473,92 @@ mod tests {
 
         // test display for GNB
         println!("{}", gnb);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn run_gaussian_naive_bayes_with_constant_feature() {
+        // Feature 1 is constant in class 0, so its variance in class 0 is 0.
+        let x = DenseMatrix::from_2d_array(&[
+            &[-1., -1.],
+            &[-2., -1.],
+            &[-3., -1.],
+            &[1., 1.],
+            &[2., 1.],
+            &[3., 2.],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1, 1, 1];
+
+        let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
+        assert_eq!(gnb.predict(&x).unwrap(), y);
+
+        // 1e-9 times the largest variance of a feature of x (14 / 3, feature 0).
+        assert!((gnb.var()[0][1] - 1e-9 * 14. / 3.).abs() < 1e-24);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn run_gaussian_naive_bayes_with_inexact_constant_feature() {
+        // The mean of three 0.1 values is not exactly 0.1, but the variance must still be 0.
+        let x = DenseMatrix::from_2d_array(&[
+            &[-1., 0.1],
+            &[-2., 0.1],
+            &[-3., 0.1],
+            &[1., 1.],
+            &[2., 1.],
+            &[3., 2.],
+        ])
+        .unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1, 1, 1];
+
+        let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
+        assert_eq!(gnb.predict(&x).unwrap(), y);
+        assert!((gnb.var()[0][1] - 1e-9 * 14. / 3.).abs() < 1e-24);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn run_gaussian_naive_bayes_all_constant_features() {
+        // Every feature is constant in the whole training data, so the largest
+        // feature variance is 0 and zero variances get the absolute fallback 1e-9.
+        let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[1., 1.]]).unwrap();
+        let y: Vec<u32> = vec![0, 0, 1];
+
+        let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
+        assert_eq!(gnb.predict(&x).unwrap(), vec![0, 0, 0]);
+        for class_var in gnb.var() {
+            assert!(class_var.iter().all(|v| (v - 1e-9).abs() < 1e-24));
+        }
+    }
+
+    #[cfg(feature = "datasets")]
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn run_gaussian_naive_bayes_digits() {
+        // 123 class variances of digits are 0, in all 10 classes.
+        let ds = crate::dataset::digits::load_dataset();
+        let x = DenseMatrix::from_iterator(ds.data.into_iter(), ds.num_samples, ds.num_features, 0);
+        let y: Vec<u32> = ds.target.iter().map(|&t| t as u32).collect();
+
+        let y_hat = GaussianNB::fit(&x, &y, Default::default())
+            .unwrap()
+            .predict(&x)
+            .unwrap();
+        // scikit-learn 1.9.1 GaussianNB gets 1,542 of the 1,797 training labels right.
+        assert_eq!(y_hat.iter().zip(&y).filter(|(a, b)| a == b).count(), 1542);
     }
 
     #[cfg_attr(

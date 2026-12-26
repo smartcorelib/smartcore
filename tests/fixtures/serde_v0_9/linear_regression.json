@@ -1,0 +1,22 @@
+{
+  "coefficients": {
+    "ncols": 1,
+    "nrows": 2,
+    "values": [
+      1.9999999999999998,
+      3.000000000000001
+    ],
+    "column_major": false
+  },
+  "intercept": {
+    "ncols": 1,
+    "nrows": 1,
+    "values": [
+      -6.661338147750939e-16
+    ],
+    "column_major": false
+  },
+  "_phantom_tx": null,
+  "_phantom_ty": null,
+  "_phantom_y": null
+}

@@ -53,8 +53,8 @@
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 
-use std::default::Default;
-use std::fmt::Debug;
+use core::default::Default;
+use core::fmt::Debug;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -1113,5 +1113,33 @@ mod tests {
         let missing: ExtraTreesRegressorParameters = serde_json::from_str("{}").unwrap();
         assert_eq!(missing.seed, ExtraTreesRegressorParameters::default().seed);
         assert_eq!(missing.seed, None);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn extra_trees_integer_targets_truncate_once() {
+        let x =
+            DenseMatrix::from_2d_array(&[&[0.], &[1.], &[2.], &[3.], &[4.], &[5.], &[6.], &[7.]])
+                .unwrap();
+        let y_i32: Vec<i32> = vec![10, 11, 13, 14, 16, 17, 19, 20];
+        let y_f64: Vec<f64> = y_i32.iter().map(|&v| v as f64).collect();
+        let params = ExtraTreesRegressorParameters::default()
+            .with_n_trees(100)
+            .with_seed(1)
+            .with_min_samples_leaf(2);
+
+        let forest_i32 = ExtraTreesRegressor::fit(&x, &y_i32, params.clone()).unwrap();
+        let forest_f64 = ExtraTreesRegressor::fit(&x, &y_f64, params).unwrap();
+
+        let expected: Vec<i32> = forest_f64
+            .predict(&x)
+            .unwrap()
+            .into_iter()
+            .map(|v| v as i32)
+            .collect();
+        assert_eq!(forest_i32.predict(&x).unwrap(), expected);
     }
 }

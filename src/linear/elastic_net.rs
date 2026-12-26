@@ -54,8 +54,8 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -238,7 +238,7 @@ impl Iterator for ElasticNetSearchParametersIterator {
             #[cfg(feature = "lazy-normalization")]
             lazy_normalization: self.lasso_regression_search_parameters.lazy_normalization,
             alpha: self.lasso_regression_search_parameters.alpha[self.current_alpha],
-            l1_ratio: self.lasso_regression_search_parameters.alpha[self.current_l1_ratio],
+            l1_ratio: self.lasso_regression_search_parameters.l1_ratio[self.current_l1_ratio],
             normalize: self.lasso_regression_search_parameters.normalize[self.current_normalize],
             tol: self.lasso_regression_search_parameters.tol[self.current_tol],
             max_iter: self.lasso_regression_search_parameters.max_iter[self.current_max_iter],
@@ -874,6 +874,34 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn search_parameters_l1_ratio() {
+        let parameters = ElasticNetSearchParameters {
+            alpha: vec![0.1, 1.0],
+            l1_ratio: vec![0.2, 0.5, 0.8],
+            ..Default::default()
+        };
+        let pairs: Vec<_> = parameters
+            .into_iter()
+            .map(|p| (p.alpha, p.l1_ratio))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (0.1, 0.2),
+                (1.0, 0.2),
+                (0.1, 0.5),
+                (1.0, 0.5),
+                (0.1, 0.8),
+                (1.0, 0.8)
+            ]
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn elasticnet_longley() {
         let x = DenseMatrix::from_2d_array(&[
             &[234.289, 235.6, 159.0, 107.608, 1947., 60.323],
@@ -1148,5 +1176,16 @@ mod tests {
             );
             assert!((weighted.intercept() - kept_model.intercept()).abs() < 1e-10);
         }
+    }
+
+    #[test]
+    fn elastic_net_u8_targets_match_f64_targets() {
+        // The sum of the targets (860) does not fit u8.
+        let x = DenseMatrix::<f64>::from_2d_array(&[&[0.0], &[1.0], &[2.0], &[3.0]]).unwrap();
+        let params = ElasticNetParameters::default();
+        let narrow = ElasticNet::fit(&x, &vec![200u8, 210, 220, 230], params.clone()).unwrap();
+        let wide = ElasticNet::fit(&x, &vec![200.0, 210.0, 220.0, 230.0], params).unwrap();
+        assert!((narrow.intercept() - wide.intercept()).abs() < 1e-9);
+        assert!((narrow.coefficients().get((0, 0)) - wide.coefficients().get((0, 0))).abs() < 1e-9);
     }
 }
