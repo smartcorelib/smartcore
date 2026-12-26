@@ -235,11 +235,23 @@ impl<T: Number + RealNumber, X: Array2<T> + SVDDecomposable<T> + EVDDecomposable
             )));
         }
 
-        let mu: Vec<T> = data
+        let mut mu: Vec<T> = data
             .mean_by(0)
             .iter()
             .map(|&v| T::from_f64(v).unwrap())
             .collect();
+
+        // The mean of a constant column is its value. The computed mean can be rounded, and
+        // the centred column would then keep a variance above 0.
+        for (c, mu_c) in mu.iter_mut().enumerate() {
+            let column = data.get_col(c);
+            let mut values = column.iterator(0);
+            if let Some(first) = values.next() {
+                if values.all(|v| v == first) {
+                    *mu_c = *first;
+                }
+            }
+        }
 
         let mut x = data.clone();
 
@@ -279,9 +291,14 @@ impl<T: Number + RealNumber, X: Array2<T> + SVDDecomposable<T> + EVDDecomposable
             }
 
             if parameters.use_correlation_matrix {
-                let mut sd = vec![T::zero(); n];
+                // A constant column has no scale. Its standard deviation is replaced by 1,
+                // as in `StandardScaler`.
+                let mut sd = vec![T::one(); n];
                 for (i, sd_i) in sd.iter_mut().enumerate().take(n) {
-                    *sd_i = cov.get((i, i)).sqrt();
+                    let cov_sd = cov.get((i, i)).sqrt();
+                    if cov_sd > T::zero() {
+                        *sd_i = cov_sd;
+                    }
                 }
 
                 for i in 0..n {
@@ -748,5 +765,55 @@ mod tests {
             postcard::from_bytes(&postcard::to_allocvec(&pca).unwrap()).unwrap();
 
         assert_eq!(pca, deserialized_pca);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn decompose_constant_column() {
+        let x = DenseMatrix::<f64>::from_2d_array(&[
+            &[1.0, 2.0],
+            &[2.0, 1.0],
+            &[3.0, 4.0],
+            &[4.0, 3.0],
+            &[6.0, 5.0],
+            &[7.0, 9.0],
+        ])
+        .unwrap();
+
+        for use_correlation_matrix in [true, false] {
+            let parameters = PCAParameters::default()
+                .with_n_components(2)
+                .with_use_correlation_matrix(use_correlation_matrix);
+            let expected = PCA::fit(&x, parameters.clone()).unwrap();
+            let expected_projected = expected.transform(&x).unwrap();
+
+            // The computed mean of six values of 0.1 or 1e22 is rounded: for 1e22 it is off by
+            // 2097152.
+            for constant in [0.0_f64, 5.0, 0.1, 1e22, -1e22] {
+                let column = DenseMatrix::<f64>::fill(6, 1, constant);
+                let x_constant = x.h_stack(&column);
+                let pca = PCA::fit(&x_constant, parameters.clone()).unwrap();
+                let projected = pca.transform(&x_constant).unwrap();
+
+                for (value, expected_value) in pca.eigenvalues.iter().zip(&expected.eigenvalues) {
+                    assert!((value - expected_value).abs() < 1e-8);
+                }
+                assert!(pca.eigenvalues[2].abs() < 1e-8);
+                assert!(relative_eq!(
+                    projected.abs(),
+                    expected_projected.abs(),
+                    epsilon = 1e-8
+                ));
+                assert!(
+                    pca.components()
+                        .get_row(2)
+                        .iterator(0)
+                        .all(|v| v.abs() < 1e-8)
+                );
+            }
+        }
     }
 }
