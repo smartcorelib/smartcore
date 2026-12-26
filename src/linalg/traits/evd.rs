@@ -38,8 +38,8 @@ use crate::error::{Failed, FailedError};
 use crate::linalg::basic::arrays::Array2;
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
+use core::fmt::Debug;
 use num::complex::Complex;
-use std::fmt::Debug;
 
 #[derive(Debug, Clone)]
 /// Results of eigen decomposition
@@ -806,22 +806,19 @@ fn sort<T: Number + RealNumber, M: Array2<T>>(d: &mut [T], e: &mut [T], V: &mut 
         for (k, temp_k) in temp.iter_mut().enumerate().take(n) {
             *temp_k = *V.get((k, j));
         }
-        let mut i = j as i32 - 1;
-        while i >= 0 {
-            if d[i as usize] >= d[j] {
-                break;
-            }
-            d[i as usize + 1] = d[i as usize];
-            e[i as usize + 1] = e[i as usize];
+        let mut i = j;
+        while i > 0 && d[i - 1] < real {
+            d[i] = d[i - 1];
+            e[i] = e[i - 1];
             for k in 0..n {
-                V.set((k, i as usize + 1), *V.get((k, i as usize)));
+                V.set((k, i), *V.get((k, i - 1)));
             }
             i -= 1;
         }
-        d[i as usize + 1] = real;
-        e[i as usize + 1] = img;
+        d[i] = real;
+        e[i] = img;
         for (k, temp_k) in temp.iter().enumerate().take(n) {
-            V.set((k, i as usize + 1), *temp_k);
+            V.set((k, i), *temp_k);
         }
     }
 }
@@ -829,6 +826,7 @@ fn sort<T: Number + RealNumber, M: Array2<T>>(d: &mut [T], e: &mut [T], V: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::linalg::basic::arrays::Array;
     use crate::linalg::basic::matrix::DenseMatrix;
     use approx::relative_eq;
 
@@ -914,14 +912,14 @@ mod tests {
         ])
         .unwrap();
 
-        let eigen_values_d: Vec<f64> = vec![0.0, 2.0, 2.0, 0.0];
-        let eigen_values_e: Vec<f64> = vec![2.2361, 0.9999, -0.9999, -2.2361];
+        let eigen_values_d: Vec<f64> = vec![2.0, 2.0, 0.0, 0.0];
+        let eigen_values_e: Vec<f64> = vec![0.9999, -0.9999, 2.2361, -2.2361];
 
         let eigen_vectors = DenseMatrix::from_2d_array(&[
-            &[-0.9159, -0.1378, 0.3816, -0.0806],
-            &[-0.6707, 0.1059, 0.901, 0.6289],
-            &[0.9159, -0.1378, 0.3816, 0.0806],
-            &[0.6707, 0.1059, 0.901, -0.6289],
+            &[-0.1378, 0.3816, -0.9159, -0.0806],
+            &[0.1059, 0.901, -0.6707, 0.6289],
+            &[-0.1378, 0.3816, 0.9159, 0.0806],
+            &[0.1059, 0.901, 0.6707, -0.6289],
         ])
         .unwrap();
 
@@ -937,6 +935,37 @@ mod tests {
         }
         for (i, eigen_values_e_i) in eigen_values_e.iter().enumerate() {
             assert!((eigen_values_e_i - evd.e[i]).abs() < 1e-4);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn decompose_asymmetric_sorts_eigenvalues() {
+        let cases: [(&[&[f64]], &[f64]); 2] = [
+            // The largest eigenvalue moves to the first position (#140).
+            (&[&[-5.0, 2.0], &[-7.0, 4.0]], &[2.0, -3.0]),
+            // The largest eigenvalue moves by more than one position.
+            (
+                &[&[2.0, 1.0, 1.0], &[0.0, 1.0, 1.0], &[0.0, 0.0, 3.0]],
+                &[3.0, 2.0, 1.0],
+            ),
+        ];
+
+        for (a, expected) in cases {
+            let a = DenseMatrix::from_2d_array(a).unwrap();
+            let evd = a.evd(false).unwrap();
+            let av = a.matmul(&evd.V);
+
+            for (j, lambda) in expected.iter().enumerate() {
+                assert!((evd.d[j] - lambda).abs() < 1e-8);
+                // A * v = lambda * v
+                for i in 0..expected.len() {
+                    assert!((av.get((i, j)) - lambda * evd.V.get((i, j))).abs() < 1e-8);
+                }
+            }
         }
     }
 

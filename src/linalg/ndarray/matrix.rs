@@ -1,5 +1,5 @@
-use std::fmt::{Debug, Display};
-use std::ops::Range;
+use core::fmt::{Debug, Display};
+use core::ops::Range;
 
 use crate::linalg::basic::arrays::{
     Array as BaseArray, Array2, ArrayView1, ArrayView2, MutArray, MutArrayView2,
@@ -30,7 +30,7 @@ impl<T: Debug + Display + Copy> DenseMatrix<T> {
     ///
     /// # Notes
     ///
-    /// [`ndarray::Array2::iter`] always yields elements in logical row-major
+    /// `ndarray::Array2::iter` always yields elements in logical row-major
     /// order, independent of whether the source is C- or Fortran-ordered. This
     /// invariant makes transposed-layout conversion correct.
     ///

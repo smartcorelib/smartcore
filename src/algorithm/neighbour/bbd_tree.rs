@@ -1,4 +1,4 @@
-use std::fmt::Debug;
+use core::fmt::Debug;
 
 use crate::linalg::basic::arrays::Array2;
 use crate::metrics::distance::euclidian::*;

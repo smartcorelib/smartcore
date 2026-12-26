@@ -16,7 +16,7 @@ fn sample_normal(mean: f32, std: f32, rng: &mut impl rand::Rng) -> f32 {
     let unit = Uniform::new(f32::EPSILON, 1.0f32).unwrap();
     let u1 = unit.sample(rng);
     let u2 = unit.sample(rng);
-    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * core::f32::consts::PI * u2).cos();
     mean + std * z
 }
 
@@ -114,8 +114,8 @@ pub fn make_circles_with_seed(
     let num_samples_out = num_samples / 2;
     let num_samples_in = num_samples - num_samples_out;
 
-    let linspace_out = linspace(0.0, 2.0 * std::f32::consts::PI, num_samples_out);
-    let linspace_in = linspace(0.0, 2.0 * std::f32::consts::PI, num_samples_in);
+    let linspace_out = linspace(0.0, 2.0 * core::f32::consts::PI, num_samples_out);
+    let linspace_in = linspace(0.0, 2.0 * core::f32::consts::PI, num_samples_in);
 
     let mut rng = get_rng_impl(seed);
 
@@ -167,8 +167,8 @@ pub fn make_moons_with_seed(
     let num_samples_out = num_samples / 2;
     let num_samples_in = num_samples - num_samples_out;
 
-    let linspace_out = linspace(0.0, std::f32::consts::PI, num_samples_out);
-    let linspace_in = linspace(0.0, std::f32::consts::PI, num_samples_in);
+    let linspace_out = linspace(0.0, core::f32::consts::PI, num_samples_out);
+    let linspace_in = linspace(0.0, core::f32::consts::PI, num_samples_in);
 
     let mut rng = get_rng_impl(seed);
 

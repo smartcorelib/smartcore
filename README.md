@@ -37,7 +37,7 @@ Add to Cargo.toml:
 
 ```toml
 [dependencies]
-smartcore = "0.9.1"
+smartcore = "0.10.0"
 ```
 
 For the latest changes from the `main` branch:
@@ -51,11 +51,17 @@ Optional features (examples):
 
 - datasets
 - serde
-- ndarray-bindings (deprecated in favor of ndarray-only support per recent changes)
+- ndarray-bindings (support for `ndarray` arrays)
 
 Check Cargo.toml for available features and compatibility notes.
 
-## Breaking changes in 0.7.0
+## Compatibility in 0.10.0
+
+Integer distances now convert each input to `f64` before subtraction. Distinct integers above 2^53 can give a distance of zero. Trees trained with missing feature values can give different predictions. See [CHANGELOG.md](CHANGELOG.md) for details.
+
+`DBSCAN::predict` now returns noise (`0`) for samples with no neighbours. `evd(false)` sorts eigenvalues by descending real part and keeps conjugate pairs together. Fit existing `GaussianNB` models again to apply the zero-variance correction.
+
+### Feature change in 0.7.0
 
 > [!WARNING]
 > The `datasets` feature no longer enables `std_rand` (#416).
@@ -68,7 +74,7 @@ Check Cargo.toml for available features and compatibility notes.
 >
 > ```toml
 > [dependencies]
-> smartcore = { version = "0.9.1", features = ["datasets", "std_rand"] }
+> smartcore = { version = "0.10.0", features = ["datasets", "std_rand"] }
 > ```
 
 ## Quick start
@@ -79,23 +85,29 @@ Here is a minimal example fitting a KNN classifier from native Rust vectors usin
 use smartcore::linalg::basic::matrix::DenseMatrix;
 use smartcore::neighbors::knn_classifier::KNNClassifier;
 
-// Turn vector slices into a matrix
-let x = DenseMatrix::from_2d_array(&[
-    &[1., 2.],
-    &[3., 4.],
-    &[5., 6.],
-    &[7., 8.],
-    &[9., 10.],
-]).unwrap();
+fn main() {
+    // Turn vector slices into a matrix
+    let x = DenseMatrix::from_2d_array(&[
+        &[1., 2.],
+        &[3., 4.],
+        &[5., 6.],
+        &[7., 8.],
+        &[9., 10.],
+    ]).unwrap();
 
-// Class labels
-let y = vec![2, 2, 2, 3, 3];
+    // Class labels
+    let y = vec![2, 2, 2, 3, 3];
 
-// Train classifier
-let knn = KNNClassifier::fit(&x, &y, Default::default()).unwrap();
+    // Train classifier
+    let knn = KNNClassifier::fit(&x, &y, Default::default()).unwrap();
 
-// Predict
-let yhat = knn.predict(&x).unwrap();
+    // Predict
+    let yhat = knn.predict(&x).unwrap();
+
+    // Output
+    println!("Real Data: {:?}", y);
+    println!("Predicted Data: {:?}", yhat);
+}
 ```
 
 This example mirrors the “First Example” section of the crate docs and demonstrates smartcore’s ergonomic API surface.

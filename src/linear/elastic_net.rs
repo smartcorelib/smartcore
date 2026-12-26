@@ -54,8 +54,8 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -1148,5 +1148,16 @@ mod tests {
             );
             assert!((weighted.intercept() - kept_model.intercept()).abs() < 1e-10);
         }
+    }
+
+    #[test]
+    fn elastic_net_u8_targets_match_f64_targets() {
+        // The sum of the targets (860) does not fit u8.
+        let x = DenseMatrix::<f64>::from_2d_array(&[&[0.0], &[1.0], &[2.0], &[3.0]]).unwrap();
+        let params = ElasticNetParameters::default();
+        let narrow = ElasticNet::fit(&x, &vec![200u8, 210, 220, 230], params.clone()).unwrap();
+        let wide = ElasticNet::fit(&x, &vec![200.0, 210.0, 220.0, 230.0], params).unwrap();
+        assert!((narrow.intercept() - wide.intercept()).abs() < 1e-9);
+        assert!((narrow.coefficients().get((0, 0)) - wide.coefficients().get((0, 0))).abs() < 1e-9);
     }
 }

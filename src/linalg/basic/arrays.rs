@@ -1,7 +1,7 @@
-use std::fmt;
-use std::fmt::{Debug, Display};
-use std::ops::Neg;
-use std::ops::Range;
+use core::fmt;
+use core::fmt::{Debug, Display};
+use core::ops::Neg;
+use core::ops::Range;
 
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
@@ -338,7 +338,7 @@ pub trait ArrayView1<T: Debug + Display + Copy + Sized>: Array<T, usize> {
     where
         T: Number,
     {
-        self.sum().to_f64().unwrap() / self.shape() as f64
+        self.iterator(0).map(|v| v.to_f64().unwrap()).sum::<f64>() / self.shape() as f64
     }
 }
 
@@ -645,6 +645,10 @@ pub trait MutArrayView1<T: Debug + Display + Copy + Sized>:
     where
         T: Number + PartialOrd,
     {
+        // An array with at most one element is already sorted.
+        if self.shape() <= 1 {
+            return (0..self.shape()).collect();
+        }
         let stack_size = 64;
         let mut jstack: i32 = -1;
         let mut l = 0;
@@ -1816,6 +1820,17 @@ mod tests {
     }
 
     #[test]
+    fn test_argsort_empty_and_single() {
+        let empty: Vec<f64> = vec![];
+        assert_eq!(empty.argsort(), Vec::<usize>::new());
+
+        let mut empty_mut: Vec<f64> = vec![];
+        assert_eq!(empty_mut.argsort_mut(), Vec::<usize>::new());
+
+        assert_eq!(vec![42.0].argsort(), vec![0]);
+    }
+
+    #[test]
     fn test_vec_map() {
         let a = vec![1.0, 2.0, 3.0, 4.0];
         let expected = vec![2, 4, 6, 8];
@@ -1828,6 +1843,19 @@ mod tests {
         let m = vec![1, 2, 3];
 
         assert_eq!(m.mean_by(), 2.0);
+    }
+
+    #[test]
+    fn test_vec_mean_narrow_integers() {
+        // The sums (860 and -300) do not fit u8 and i8.
+        assert_eq!(vec![200u8, 210, 220, 230].mean_by(), 215.0);
+        assert_eq!(vec![-100i8, -100, -100].mean_by(), -100.0);
+    }
+
+    #[test]
+    fn test_vec_mean_f32_sums_in_f64() {
+        // In f32, 16777216 + 1 rounds to 16777216, so an f32 sum gives 0.
+        assert_eq!(vec![16777216f32, 1.0, -16777216.0].mean_by(), 1.0 / 3.0);
     }
 
     #[test]

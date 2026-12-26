@@ -25,9 +25,9 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+use core::marker::PhantomData;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use std::marker::PhantomData;
 
 use crate::linalg::basic::arrays::ArrayView1;
 use crate::numbers::basenum::Number;
@@ -62,8 +62,10 @@ impl<T: Number> Cosine<T> {
             panic!("Input vector sizes are different.");
         }
 
-        // Use the built-in dot product method from ArrayView1 trait
-        x.dot(y).to_f64().unwrap()
+        x.iterator(0)
+            .zip(y.iterator(0))
+            .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap())
+            .sum()
     }
 
     /// Calculate the squared magnitude (norm squared) of a vector
@@ -216,5 +218,18 @@ mod tests {
         let expected_distance = 1.0 - expected_similarity;
 
         assert!((dist - expected_distance).abs() < 1e-6);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cosine_distance_integers() {
+        let dist: f64 = Cosine::new().distance(&vec![16u8, 16], &vec![16u8, 16]);
+        assert!(dist.abs() < 1e-8);
+
+        let dist: f64 = Cosine::new().distance(&vec![16i8, 16], &vec![-16i8, -16]);
+        assert!((dist - 2.0).abs() < 1e-8);
     }
 }

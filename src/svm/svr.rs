@@ -66,9 +66,9 @@
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 
-use std::cell::{Ref, RefCell};
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::cell::{Ref, RefCell};
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 use num::Bounded;
 use num_traits::float::Float;
@@ -230,7 +230,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
             ));
         }
 
-        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters);
+        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters)?;
 
         let (support_vectors, weight, b) = optimizer.smo();
 
@@ -335,32 +335,25 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         x: &'a X,
         y: &'a Y,
         parameters: &'a SVRParameters<T>,
-    ) -> Optimizer<'a, T> {
+    ) -> Result<Optimizer<'a, T>, Failed> {
         let (n, m) = x.shape();
 
         let mut support_vectors: Vec<SupportVector<T>> = Vec::with_capacity(n);
 
-        // initialize support vectors with kernel value (k)
+        // initialize support vectors with kernel value k = K(x_i, x_i)
         for i in 0..n {
-            let k = parameters
-                .kernel
-                .as_ref()
-                .unwrap()
-                .apply(
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                    &Vec::from_iterator(x.iterator(0).map(|e| e.to_f64().unwrap()), n),
-                )
-                .unwrap();
+            let x_i = Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m);
+            let k = parameters.kernel.as_ref().unwrap().apply(&x_i, &x_i)?;
             support_vectors.push(SupportVector::<T>::new(
                 i,
-                Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m),
+                x_i,
                 T::from(*y.get(i)).unwrap(),
                 parameters.eps,
                 k,
             ));
         }
 
-        Optimizer {
+        Ok(Optimizer {
             tol: parameters.tol,
             c: parameters.c,
             parameters: Some(parameters),
@@ -373,7 +366,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             tau: T::from_f64(1e-12).unwrap(),
             sv: support_vectors,
             max_iterations: 49999,
-        }
+        })
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -679,6 +672,29 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn svr_fit_uses_each_rows_own_diagonal_kernel() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let p = SVRParameters::default().with_kernel(Kernels::linear());
+        let y_hat = SVR::fit(&x, &y, &p).unwrap().predict(&x).unwrap();
+
+        // Reference values from scikit-learn's SVR(kernel="linear", C=1, epsilon=0.1)
+        let expected = [1.1002, 1.9008, 6.0996, 6.9002];
+        assert_eq!(y_hat.len(), expected.len());
+        for (got, want) in y_hat.iter().zip(expected) {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "expected predictions close to {expected:?}, got {y_hat:?}"
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
     fn svr_serde() {
         let x = DenseMatrix::from_2d_array(&[
@@ -752,5 +768,53 @@ mod tests {
         let y_hat = model.predict(&q).expect("predict on a 1 x 16 row");
         assert_eq!(y_hat.len(), 1);
         assert!(y_hat[0].is_finite());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn fit_with_kernel_parameter_not_set_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let kernels = [
+            (Kernels::rbf(), "gamma not set"),
+            (Kernels::polynomial(), "degree not set"),
+            (Kernels::polynomial().with_gamma(0.5), "degree not set"),
+            (Kernels::polynomial().with_degree(2.0), "gamma not set"),
+            (Kernels::sigmoid(), "gamma not set"),
+        ];
+        for (kernel, msg) in kernels {
+            let parameters = SVRParameters::default().with_kernel(kernel);
+            let expected = Failed::because(FailedError::ParametersError, msg);
+            assert_eq!(SVR::fit(&x, &y, &parameters).err(), Some(expected));
+        }
+    }
+
+    /// `y = x_0` exactly, so the fit should keep every point within `eps`
+    /// (plus the stopping tolerance) of its target. The optimizer used the
+    /// first values of the whole matrix for K(x_i, x_i), and predicted 4.0
+    /// for every row.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svr_fit_keeps_points_in_the_epsilon_tube() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0, 6.0, 7.0];
+        let parameters = SVRParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_eps(0.1)
+            .with_c(10.0);
+        let y_hat = SVR::fit(&x, &y, &parameters)
+            .and_then(|svr| svr.predict(&x))
+            .unwrap();
+        for (p, t) in y_hat.iter().zip(y.iter()) {
+            assert!((p - t).abs() <= 0.1 + 1e-2, "predicted {p} for target {t}");
+        }
     }
 }

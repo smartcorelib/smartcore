@@ -31,7 +31,7 @@
 //!
 //! variable `y_hat` will hold a vector with estimates of class labels
 //!
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
