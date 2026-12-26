@@ -242,7 +242,14 @@ impl<TY: Number + Ord + Unsigned> GaussianNBDistribution<TY> {
 
         // A zero variance makes the log-likelihood NaN. Replace it with the epsilon of
         // scikit-learn `var_smoothing`: 1e-9 times the largest variance of a feature.
-        let epsilon = 1e-9 * x.variance(0).into_iter().fold(0f64, f64::max);
+        // When every feature is constant, that largest variance is 0, so use 1e-9
+        // itself as an absolute fallback.
+        let max_variance = x.variance(0).into_iter().fold(0f64, f64::max);
+        let epsilon = if max_variance > 0f64 {
+            1e-9 * max_variance
+        } else {
+            1e-9
+        };
         for v in var.iter_mut().flatten().filter(|v| **v == 0f64) {
             *v = epsilon;
         }
@@ -376,6 +383,7 @@ impl<TX: Number + RealNumber, TY: Number + Ord + Unsigned, X: Array2<TX>, Y: Arr
     /// Variance of each feature per class
     /// Returns a 2d vector of shape (n_classes, n_features).
     /// `fit` replaces a zero variance with 1e-9 times the largest variance of a feature in the training data.
+    /// When every feature is constant in the training data, the largest variance is 0, so `fit` replaces zero variances with the absolute fallback value 1e-9 instead, and `predict` returns the majority class rather than an error.
     #[must_use]
     pub fn var(&self) -> &Vec<Vec<f64>> {
         &self.inner.as_ref().unwrap().distribution.var
@@ -513,6 +521,24 @@ mod tests {
         let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
         assert_eq!(gnb.predict(&x).unwrap(), y);
         assert!((gnb.var()[0][1] - 1e-9 * 14. / 3.).abs() < 1e-24);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn run_gaussian_naive_bayes_all_constant_features() {
+        // Every feature is constant in the whole training data, so the largest
+        // feature variance is 0 and zero variances get the absolute fallback 1e-9.
+        let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[1., 1.]]).unwrap();
+        let y: Vec<u32> = vec![0, 0, 1];
+
+        let gnb = GaussianNB::fit(&x, &y, Default::default()).unwrap();
+        assert_eq!(gnb.predict(&x).unwrap(), vec![0, 0, 0]);
+        for class_var in gnb.var() {
+            assert!(class_var.iter().all(|v| (v - 1e-9).abs() < 1e-24));
+        }
     }
 
     #[cfg(feature = "datasets")]
