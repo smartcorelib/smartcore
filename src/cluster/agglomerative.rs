@@ -91,10 +91,16 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> AgglomerativeClusteri
     ///
     /// # Returns
     /// A `Result` containing the fitted model with cluster labels, or an error if
-    /// `n_clusters` is greater than the number of samples or a distance is `NaN`.
+    /// `n_clusters` is 0 or greater than the number of samples, or if a distance is `NaN`.
     pub fn fit(data: &X, parameters: AgglomerativeClusteringParameters) -> Result<Self, Failed> {
         let (num_samples, _) = data.shape();
         let n_clusters = parameters.n_clusters;
+        if n_clusters == 0 {
+            return Err(Failed::because(
+                FailedError::ParametersError,
+                "n_clusters must be at least 1",
+            ));
+        }
         if n_clusters > num_samples {
             return Err(Failed::because(
                 FailedError::ParametersError,
@@ -250,39 +256,59 @@ mod tests {
         assert_ne!(label_c, label_d);
     }
 
+    fn fit_labels(x: &[&[f64]], n_clusters: usize) -> Result<Vec<usize>, Failed> {
+        let x = DenseMatrix::from_2d_array(x).unwrap();
+        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(n_clusters);
+        AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters)
+            .map(|model| model.labels)
+    }
+
     #[test]
     fn test_chain() {
         // Samples 1, 2 and 4 are a chain. The groups are those of scikit-learn 1.9.1.
-        let x = DenseMatrix::from_2d_array(&[&[10.0], &[3.0], &[1.0], &[18.0], &[6.0]]).unwrap();
-        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(3);
-        let clustering =
-            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters)
-                .unwrap();
-
-        assert_eq!(clustering.labels, vec![0, 1, 1, 2, 1]);
+        let labels = fit_labels(&[&[10.0], &[3.0], &[1.0], &[18.0], &[6.0]], 3).unwrap();
+        assert_eq!(labels, [0, 1, 1, 2, 1]);
     }
 
     #[test]
     fn test_equal_distances() {
+        // The groups are those of scikit-learn 1.9.1.
         // Samples 1 and 2 are equally far from sample 0, but their squared distances round
-        // differently. The groups are those of scikit-learn 1.9.1.
-        let x = DenseMatrix::from_2d_array(&[&[0.3, 0.3], &[0.1, 0.5], &[0.1, 0.1]]).unwrap();
-        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(2);
-        let clustering =
-            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters)
-                .unwrap();
+        // differently.
+        let labels = fit_labels(&[&[0.3, 0.3], &[0.1, 0.5], &[0.1, 0.1]], 2).unwrap();
+        assert_eq!(labels, [0, 0, 1]);
 
-        assert_eq!(clustering.labels, vec![0, 0, 1]);
+        // Five equal edges: the neighbours on the line are all at distance 1.
+        let line: &[&[f64]] = &[&[0.0], &[2.0], &[1.0], &[3.0], &[5.0], &[4.0]];
+        assert_eq!(fit_labels(line, 2).unwrap(), [0, 0, 0, 0, 1, 0]);
+        assert_eq!(fit_labels(line, 3).unwrap(), [0, 0, 0, 0, 1, 2]);
+        assert_eq!(fit_labels(line, 4).unwrap(), [0, 0, 0, 1, 2, 3]);
     }
 
     #[test]
-    fn test_error_on_nan() {
-        let x = DenseMatrix::from_2d_array(&[&[1.0], &[f64::NAN], &[2.0]]).unwrap();
-        let parameters = AgglomerativeClusteringParameters::default().with_n_clusters(2);
-        let result =
-            AgglomerativeClustering::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit(&x, parameters);
+    fn test_duplicate_samples() {
+        let labels = fit_labels(&[&[1.0], &[5.0], &[1.0], &[5.0], &[9.0]], 3).unwrap();
+        assert_eq!(labels, [0, 1, 0, 1, 2]);
+    }
 
-        assert!(result.is_err());
+    #[test]
+    fn test_single_sample() {
+        assert_eq!(fit_labels(&[&[1.0, 2.0]], 1).unwrap(), [0]);
+    }
+
+    #[test]
+    fn test_nan_and_infinity() {
+        assert!(fit_labels(&[&[1.0], &[f64::NAN], &[2.0]], 2).is_err());
+        // `inf - inf` is NaN.
+        assert!(fit_labels(&[&[f64::INFINITY], &[1.0], &[f64::INFINITY]], 2).is_err());
+        // One infinite sample is farther than all others.
+        let labels = fit_labels(&[&[1.0], &[f64::INFINITY], &[2.0]], 2).unwrap();
+        assert_eq!(labels, [0, 1, 0]);
+    }
+
+    #[test]
+    fn test_error_on_zero_clusters() {
+        assert!(fit_labels(&[&[1.0], &[2.0]], 0).is_err());
     }
 
     #[test]
