@@ -73,6 +73,7 @@
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 
+use core::cmp::Reverse;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 use std::collections::{HashMap, HashSet};
@@ -266,9 +267,12 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 polls
                     .iter()
                     .map(|v| {
-                        // Find the class with the maximum votes for each data point
-                        let (class, _) =
-                            v.iter().max_by_key(|(_, class)| *class).ok_or_else(|| {
+                        // Find the class with the maximum votes for each data point.
+                        // When classes have the same number of votes, take the smallest label.
+                        let (class, _) = v
+                            .iter()
+                            .max_by_key(|(class, count)| (**count, Reverse(**class)))
+                            .ok_or_else(|| {
                                 Failed::because(
                                     FailedError::PredictFailed,
                                     "MultiClassSVC must be fitted on at least two classes",
@@ -1415,6 +1419,46 @@ mod tests {
             acc >= 0.9,
             "Multiclass accuracy ({acc}) is not larger or equal to 0.9"
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svc_multiclass_predict_breaks_ties_with_the_smallest_label() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[1., 0.],
+            &[4., 2.],
+            &[6., 6.],
+            &[5., 2.],
+            &[6., 2.],
+            &[0., 1.],
+        ])
+        .unwrap();
+        let y: Vec<i32> = vec![0, 0, 1, 1, 2, 2];
+        let parameters = SVCParameters::default()
+            .with_c(10.0)
+            .with_epoch(20)
+            .with_kernel(Kernels::linear())
+            .with_seed(Some(100));
+        let svc = MultiClassSVC::fit(&x, &y, &parameters).unwrap();
+
+        // Each class gets one vote for this sample
+        let sample = DenseMatrix::from_2d_array(&[&[0., 6.]]).unwrap();
+        let mut votes: Vec<f64> = svc
+            .classifiers
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|c| c.predict(&sample).unwrap()[0])
+            .collect();
+        votes.sort_by(f64::total_cmp);
+        assert_eq!(votes, vec![0., 1., 2.]);
+
+        for _ in 0..20 {
+            assert_eq!(svc.predict(&sample).unwrap(), vec![0.]);
+        }
     }
 
     #[cfg_attr(
