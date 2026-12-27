@@ -231,7 +231,8 @@ impl BBDTree {
             }
         }
 
-        if max_radius < 1E-10 {
+        // The midpoint does not separate the rows: they are equal, or one rounding step apart.
+        if max_radius <= 0f64 || node.center[split_index] <= lower_bound[split_index] {
             node.lower = Option::None;
             node.upper = Option::None;
             for i in 0..d {

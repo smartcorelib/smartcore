@@ -453,6 +453,51 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn values_one_rounding_step_apart() {
+        // The midpoint of the first two values rounds to the first one.
+        let x =
+            DenseMatrix::from_2d_array(&[&[1e7], &[10000000.000000002], &[2e7], &[2e7]]).unwrap();
+        let parameters = KMeansParameters {
+            seed: Some(0),
+            ..Default::default()
+        };
+        let kmeans: KMeans<f64, i32, _, Vec<i32>> = KMeans::fit(&x, parameters).unwrap();
+
+        let labels = kmeans.predict(&x).unwrap();
+        assert_eq!(labels[0], labels[1]);
+        assert_eq!(labels[2], labels[3]);
+        assert_ne!(labels[0], labels[2]);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn clusters_do_not_depend_on_the_unit() {
+        let x =
+            DenseMatrix::from_2d_array(&[&[1.0], &[1.1], &[1.2], &[9.0], &[9.1], &[9.2]]).unwrap();
+        // A power of two changes the unit without rounding.
+        for scale in [1.0, 2f64.powi(-40)] {
+            let x = x.mul_scalar(scale);
+            let parameters = KMeansParameters {
+                seed: Some(0),
+                ..Default::default()
+            };
+            let kmeans: KMeans<f64, i32, _, Vec<i32>> = KMeans::fit(&x, parameters).unwrap();
+
+            let labels = kmeans.predict(&x).unwrap();
+            assert_eq!(labels[..3], [labels[0]; 3]);
+            assert_eq!(labels[3..], [labels[3]; 3]);
+            assert_ne!(labels[0], labels[3]);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     #[cfg(feature = "serde")]
     fn serde_fewer_distinct_rows_than_clusters() {
         let x = DenseMatrix::from_2d_array(&[&[1., 1.], &[1., 1.], &[5., 5.], &[5., 5.]]).unwrap();
