@@ -20,6 +20,11 @@
 //! let triangular: DenseMatrix<f64> = qr.R();
 //! ```
 //!
+//! ## Range of values
+//! The result does not depend on the scale of the matrix, as long as its values are in the normal range of the type.
+//! A column with a norm below `T::min_positive_value()` (about `1.2e-38` for `f32` and `2.2e-308` for `f64`) during
+//! the decomposition counts as zero, and `qr_solve_mut` then returns an error because the matrix is rank deficient.
+//!
 //! ## References:
 //! * ["No bullshit guide to linear algebra", Ivan Savov, 2016, 7.6 Matrix decompositions](https://minireference.com/)
 //! * ["Numerical Recipes: The Art of Scientific Computing",  Press W.H., Teukolsky S.A., Vetterling W.T, Flannery B.P, 3rd ed., 2.10 QR Decomposition](http://numerical.recipes/)
@@ -166,7 +171,7 @@ pub trait QRDecomposable<T: Number + RealNumber>: Array2<T> {
                 nrm = nrm.hypot(*self.get((i, k)));
             }
 
-            if nrm.abs() > T::epsilon() {
+            if nrm.abs() >= T::min_positive_value() {
                 if self.get((k, k)) < &T::zero() {
                     nrm = -nrm;
                 }
@@ -185,8 +190,8 @@ pub trait QRDecomposable<T: Number + RealNumber>: Array2<T> {
                         self.add_element_mut((i, j), s * *self.get((i, k)));
                     }
                 }
+                *r_diagonal_k = -nrm;
             }
-            *r_diagonal_k = -nrm;
         }
 
         Ok(QR::new(self, r_diagonal))
@@ -271,6 +276,48 @@ mod tests {
             .unwrap();
         let b = DenseMatrix::from_2d_array(&[&[0.5, 0.2], &[0.5, 0.8]]).unwrap();
         let err = a.qr_solve_mut(b).unwrap_err();
+        assert_eq!(err.error(), FailedError::SolutionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn qr_solve_small_values() {
+        // Scaling both sides of the system must not change the solution.
+        let a = DenseMatrix::<f32>::from_2d_array(&[
+            &[0.9, 0.4, 0.7],
+            &[0.4, 0.5, 0.3],
+            &[0.7, 0.3, 0.8],
+        ])
+        .unwrap();
+        let b =
+            DenseMatrix::<f32>::from_2d_array(&[&[0.5, 0.2], &[0.5, 0.8], &[0.5, 0.3]]).unwrap();
+        let expected = a.clone().qr_solve_mut(b.clone()).unwrap();
+
+        for scale in [1e-3_f32, 1e-6, 1e-8, 1e-12, 1e-30, 1e30] {
+            let w = a
+                .mul_scalar(scale)
+                .qr_solve_mut(b.mul_scalar(scale))
+                .unwrap();
+            assert!(relative_eq!(w, expected, epsilon = 1e-4));
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn qr_solve_smallest_normal_value() {
+        let a = DenseMatrix::<f32>::from_2d_array(&[&[f32::MIN_POSITIVE]]).unwrap();
+        let w = a.clone().qr_solve_mut(a).unwrap();
+        assert_eq!(w, DenseMatrix::from_2d_array(&[&[1.0]]).unwrap());
+
+        // A smaller norm counts as zero.
+        let a = DenseMatrix::<f32>::from_2d_array(&[&[f32::MIN_POSITIVE / 2.0]]).unwrap();
+        let err = a.clone().qr_solve_mut(a).unwrap_err();
         assert_eq!(err.error(), FailedError::SolutionFailed);
     }
 }

@@ -25,6 +25,12 @@
 //! let s: Vec<f64> = svd.s;
 //! ```
 //!
+//! ## Range of values
+//! The algorithm multiplies singular values with each other. The result does not depend on the scale of the matrix
+//! when its largest absolute value is between about `1e-19` and `1e18` for `f32`, and between about `1e-154` and
+//! `1e153` for `f64`.
+//! Outside of this range, `svd` can return an error because it does not converge. Scale the matrix first in this case.
+//!
 //! ## References:
 //! * ["Linear Algebra and Its Applications", Gilbert Strang, 5th ed., 6.3 Singular Value Decomposition](https://www.academia.edu/32459792/_Strang_G_Linear_algebra_and_its_applications_4_5881001_PDF)
 //! * ["Numerical Recipes: The Art of Scientific Computing",  Press W.H., Teukolsky S.A., Vetterling W.T, Flannery B.P, 3rd ed., 2.6 Singular Value Decomposition](http://numerical.recipes/)
@@ -122,7 +128,7 @@ pub trait SVDDecomposable<T: Number + RealNumber>: Array2<T> {
                     scale += U.get((k, i)).abs();
                 }
 
-                if scale.abs() > T::epsilon() {
+                if scale.abs() >= T::min_positive_value() {
                     for k in i..m {
                         U.div_element_mut((k, i), scale);
                         s += *U.get((k, i)) * *U.get((k, i));
@@ -158,7 +164,7 @@ pub trait SVDDecomposable<T: Number + RealNumber>: Array2<T> {
                     scale += U.get((i, k)).abs();
                 }
 
-                if scale.abs() > T::epsilon() {
+                if scale.abs() >= T::min_positive_value() {
                     for k in l - 1..n {
                         U.div_element_mut((i, k), scale);
                         s += *U.get((i, k)) * *U.get((i, k));
@@ -226,7 +232,7 @@ pub trait SVDDecomposable<T: Number + RealNumber>: Array2<T> {
                 U.set((i, j), T::zero());
             }
 
-            if g.abs() > T::epsilon() {
+            if g.abs() >= T::min_positive_value() {
                 g = T::one() / g;
                 for j in l..n {
                     let mut s = T::zero();
@@ -344,7 +350,7 @@ pub trait SVDDecomposable<T: Number + RealNumber>: Array2<T> {
 
                     z = f.hypot(h);
                     w[j] = z;
-                    if z.abs() > T::epsilon() {
+                    if z.abs() >= T::min_positive_value() {
                         z = T::one() / z;
                         c = f * z;
                         s = h * z;
@@ -819,5 +825,51 @@ mod tests {
         let a = DenseMatrix::from_2d_array(&[&[f64::NAN, 1.0], &[1.0, 0.0]]).unwrap();
         let err = a.svd().unwrap_err();
         assert_eq!(err.error(), FailedError::DecompositionFailed);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svd_of_small_values() {
+        // The factors must not depend on the unit of the data.
+        let a = DenseMatrix::<f32>::from_2d_array(&[
+            &[0.9, 0.4, 0.7],
+            &[0.4, 0.5, 0.3],
+            &[0.7, 0.3, 0.8],
+            &[0.2, 0.6, 0.1],
+        ])
+        .unwrap();
+        let expected = a.svd().unwrap();
+
+        for scale in [1e-3_f32, 1e-6, 1e-8, 1e-12, 1e-19, 1e18] {
+            let svd = a.mul_scalar(scale).svd().unwrap();
+            for (s, expected_s) in svd.s.iter().zip(&expected.s) {
+                assert!(relative_eq!(s / scale, expected_s, epsilon = 1e-5));
+            }
+            assert!(relative_eq!(svd.U.abs(), expected.U.abs(), epsilon = 1e-4));
+            assert!(relative_eq!(svd.V.abs(), expected.V.abs(), epsilon = 1e-4));
+
+            // The signs of U and V must agree.
+            let reconstructed = svd.U.matmul(&svd.S()).matmul(&svd.V.transpose());
+            assert!(relative_eq!(
+                reconstructed.div_scalar(scale),
+                a,
+                epsilon = 1e-5
+            ));
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svd_of_smallest_normal_value() {
+        let a = DenseMatrix::<f32>::from_2d_array(&[&[-f32::MIN_POSITIVE]]).unwrap();
+        let svd = a.svd().unwrap();
+        assert_eq!(svd.s, vec![f32::MIN_POSITIVE]);
+        assert_eq!(svd.U.matmul(&svd.S()).matmul(&svd.V.transpose()), a);
     }
 }
