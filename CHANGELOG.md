@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- Normalised Lasso and ElasticNet now accept varying columns with a positive
-  standard deviation below machine epsilon. Both still reject zero standard
-  deviation in eager and lazy mode (#655).
+- Normalised Lasso and ElasticNet now reject columns whose standard deviation
+  is at most machine epsilon times the absolute column mean. This replaces
+  the absolute threshold so that small units are accepted and variation due
+  only to rounding can still be rejected in eager and lazy mode (#655).
 
 ## [0.10.0] - 2026-12-24
 

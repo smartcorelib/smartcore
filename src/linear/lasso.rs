@@ -566,24 +566,25 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
     }
 
     fn normalization_stats_with_center(x: &X, center: bool) -> Result<(Vec<TX>, Vec<TX>), Failed> {
-        let col_mean: Vec<TX> = if center {
-            x.mean_by(0)
-                .iter()
-                .map(|&v| TX::from_f64(v).unwrap())
-                .collect()
-        } else {
-            vec![TX::zero(); x.shape().1]
-        };
+        // Check variation against the actual mean even when centring is disabled.
+        let mut col_mean: Vec<TX> = x
+            .mean_by(0)
+            .into_iter()
+            .map(|v| TX::from_f64(v).unwrap())
+            .collect();
         let col_std: Vec<TX> = x
             .std_dev(0)
             .iter()
             .map(|&std| TX::from_f64(std).unwrap())
             .collect();
 
-        for (i, col_std_i) in col_std.iter().enumerate() {
-            if *col_std_i == TX::zero() {
+        for (i, (&std, mean)) in col_std.iter().zip(&col_mean).enumerate() {
+            if std <= TX::epsilon() * mean.abs() {
                 return Err(Failed::fit(&format!("Cannot rescale constant column {i}")));
             }
+        }
+        if !center {
+            col_mean.fill(TX::zero());
         }
 
         Ok((col_mean, col_std))

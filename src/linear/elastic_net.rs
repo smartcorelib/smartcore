@@ -611,8 +611,8 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>
             .map(|&v| TX::from_f64(v).unwrap())
             .collect();
 
-        for (i, col_std_i) in col_std.iter().enumerate() {
-            if *col_std_i == TX::zero() {
+        for (i, (&std, mean)) in col_std.iter().zip(&col_mean).enumerate() {
+            if std <= TX::epsilon() * mean.abs() {
                 return Err(Failed::fit(&format!("Cannot rescale constant column {i}")));
             }
         }
