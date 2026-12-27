@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Normalised Lasso and ElasticNet now accept varying columns with a positive
+  standard deviation below machine epsilon. Both still reject zero standard
+  deviation in eager and lazy mode (#655).
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

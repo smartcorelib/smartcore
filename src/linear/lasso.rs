@@ -581,7 +581,7 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
             .collect();
 
         for (i, col_std_i) in col_std.iter().enumerate() {
-            if (*col_std_i - TX::zero()).abs() < TX::epsilon() {
+            if *col_std_i == TX::zero() {
                 return Err(Failed::fit(&format!("Cannot rescale constant column {i}")));
             }
         }
@@ -733,10 +733,9 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn normalization_rejects_constant_and_near_constant_columns() {
-        for step in [0.0, f64::EPSILON / 16.0] {
-            let x = DenseMatrix::from_2d_array(&[&[0.0, 1.0], &[step, 2.0], &[2.0 * step, 4.0]])
-                .unwrap();
+    fn normalization_rejects_constant_columns() {
+        for c in [0.0, 0.1] {
+            let x = DenseMatrix::from_2d_array(&[&[c, 1.0], &[c, 2.0], &[c, 4.0]]).unwrap();
             let error = Lasso::fit(&x, &vec![1., 2., 3.], LassoParameters::default()).unwrap_err();
             assert!(
                 error
