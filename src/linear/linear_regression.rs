@@ -15,7 +15,8 @@
 //! `smartcore` uses [SVD](../../linalg/svd/index.html) and [QR](../../linalg/qr/index.html) matrix decomposition to find estimates of \\(\hat{\beta}\\).
 //! For widely different column scales, the default SVD solver divides each design
 //! column by its largest absolute value and converts the fitted coefficients back
-//! to the original units. It uses the original solve if the scaled design is
+//! to the original units. Zero columns get zero coefficients. It uses the
+//! original solve if the remaining scaled design is
 //! rank deficient or nearly singular, to preserve the minimum norm in original units.
 //!
 //! The QR decomposition is more computationally efficient and more numerically stable than calculating the normal equation directly,
@@ -555,8 +556,11 @@ fn solve_svd<T: RealNumber, X: SVDDecomposable<T>>(a: X, b: X) -> Result<X, Fail
         let scale = a
             .get_col(j)
             .iterator(0)
-            .fold(T::zero(), |m, v| m.max(v.abs()));
-        if !scale.is_normal() {
+            .try_fold(T::zero(), |m, v| v.is_finite().then(|| m.max(v.abs())));
+        let Some(scale) = scale else {
+            return a.svd_solve_mut(b);
+        };
+        if scale != T::zero() && !scale.is_normal() {
             return a.svd_solve_mut(b);
         }
         largest = largest.max(scale);
@@ -564,14 +568,21 @@ fn solve_svd<T: RealNumber, X: SVDDecomposable<T>>(a: X, b: X) -> Result<X, Fail
     }
     // Avoid an extra matrix allocation when column scales are comparable.
     let guard = T::epsilon().sqrt();
-    if scales.iter().all(|&s| s > largest * guard) {
+    if largest == T::zero() || scales.iter().all(|&s| s > largest * guard) {
         return a.svd_solve_mut(b);
     }
-    let mut scaled = a.clone();
+    // Zero columns do not affect the residual. Their minimum-norm coefficient is zero.
+    let active = scales.iter().filter(|&&s| s != T::zero()).count();
+    let mut scaled = X::zeros(rows, active);
+    let mut dest = 0;
     for (j, &scale) in scales.iter().enumerate() {
-        for i in 0..rows {
-            scaled.div_element_mut((i, j), scale);
+        if scale == T::zero() {
+            continue;
         }
+        for i in 0..rows {
+            scaled.set((i, dest), *a.get((i, j)) / scale);
+        }
+        dest += 1;
     }
     let Ok(svd) = scaled.svd_mut() else {
         return a.svd_solve_mut(b);
@@ -581,14 +592,23 @@ fn solve_svd<T: RealNumber, X: SVDDecomposable<T>>(a: X, b: X) -> Result<X, Fail
         return a.svd_solve_mut(b);
     }
     let mut result = svd.solve(b)?;
-    for (i, &scale) in scales.iter().enumerate() {
+    // Expand backwards so that no coefficient is overwritten before it is read.
+    for (i, &scale) in scales.iter().enumerate().rev() {
+        if scale != T::zero() {
+            dest -= 1;
+        }
         for j in 0..result.shape().1 {
-            result.div_element_mut((i, j), scale);
-            if !result.get((i, j)).is_finite() {
+            let value = if scale == T::zero() {
+                T::zero()
+            } else {
+                *result.get((dest, j)) / scale
+            };
+            if !value.is_finite() {
                 return Err(Failed::fit(
                     "SVD coefficient is not finite in the original units",
                 ));
             }
+            result.set((i, j), value);
         }
     }
     Ok(result)
@@ -638,6 +658,32 @@ mod tests {
                         "{params:?}, {weighted}, {scale}: {prediction}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_units_with_zero_columns() {
+        let x = DenseMatrix::from_2d_array(&[
+            &[0., -1e-8_f32, 0.],
+            &[0., 0., 0.],
+            &[0., 1e-8, 0.],
+            &[0., 2e-8, 0.],
+        ])
+        .unwrap();
+        let y = vec![1_f32, 3., 5., 7.];
+        for weighted in [false, true] {
+            let model = if weighted {
+                LinearRegression::fit_with_weights(&x, &y, &[1.; 4], Default::default())
+            } else {
+                LinearRegression::fit(&x, &y, Default::default())
+            }
+            .unwrap();
+            for (actual, expected) in model.predict(&x).unwrap().iter().zip(&y) {
+                assert!((actual - expected).abs() < 1e-4);
+            }
+            for i in [0, 2] {
+                assert_eq!(*model.coefficients().get((i, 0)), 0.);
             }
         }
     }
