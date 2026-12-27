@@ -13,6 +13,11 @@
 //!
 //! the \\((X^TX)^{-1}\\) term is both computationally expensive and numerically unstable. An alternative approach is to use a matrix decomposition to avoid this operation.
 //! `smartcore` uses [SVD](../../linalg/svd/index.html) and [QR](../../linalg/qr/index.html) matrix decomposition to find estimates of \\(\hat{\beta}\\).
+//! For widely different column scales, the default SVD solver divides each design
+//! column by its largest absolute value and converts the fitted coefficients back
+//! to the original units. It uses the original solve if the scaled design is
+//! rank deficient or nearly singular, to preserve the minimum norm in original units.
+//!
 //! The QR decomposition is more computationally efficient and more numerically stable than calculating the normal equation directly,
 //! but does not work for all data matrices. Unlike the QR decomposition, all matrices have an SVD decomposition.
 //!
@@ -315,7 +320,7 @@ impl<
         // Solve A * W = Y for W matrix of size (num_attributes + 1) x K
         let w = match parameters.solver {
             LinearRegressionSolverName::QR => a.qr_solve_mut(y_x)?,
-            LinearRegressionSolverName::SVD => a.svd_solve_mut(y_x)?,
+            LinearRegressionSolverName::SVD => solve_svd(a, y_x)?,
         };
 
         let weights = X::from_slice(w.slice(0..num_attributes, 0..num_targets).as_ref());
@@ -398,7 +403,7 @@ impl<
 
         let w = match parameters.solver {
             LinearRegressionSolverName::QR => a.qr_solve_mut(b)?,
-            LinearRegressionSolverName::SVD => a.svd_solve_mut(b)?,
+            LinearRegressionSolverName::SVD => solve_svd(a, b)?,
         };
         // the solvers return the solution in the first num_attributes rows
         let coefficients = X::from_slice(w.slice(0..num_attributes, 0..num_targets).as_ref());
@@ -540,12 +545,139 @@ impl<
     }
 }
 
+// Column scaling changes the minimum-norm solution when columns are dependent.
+// Keep the original design available for that case.
+fn solve_svd<T: RealNumber, X: SVDDecomposable<T>>(a: X, b: X) -> Result<X, Failed> {
+    let (rows, cols) = a.shape();
+    let mut scales = Vec::with_capacity(cols);
+    let mut largest = T::zero();
+    for j in 0..cols {
+        let scale = a
+            .get_col(j)
+            .iterator(0)
+            .fold(T::zero(), |m, v| m.max(v.abs()));
+        if !scale.is_normal() {
+            return a.svd_solve_mut(b);
+        }
+        largest = largest.max(scale);
+        scales.push(scale);
+    }
+    // Avoid an extra matrix allocation when column scales are comparable.
+    let guard = T::epsilon().sqrt();
+    if scales.iter().all(|&s| s > largest * guard) {
+        return a.svd_solve_mut(b);
+    }
+    let mut scaled = a.clone();
+    for (j, &scale) in scales.iter().enumerate() {
+        for i in 0..rows {
+            scaled.div_element_mut((i, j), scale);
+        }
+    }
+    let Ok(svd) = scaled.svd_mut() else {
+        return a.svd_solve_mut(b);
+    };
+    // Only use the equilibrated solve for clearly independent columns.
+    if !svd.s.iter().all(|&s| s > guard * svd.s[0]) {
+        return a.svd_solve_mut(b);
+    }
+    let mut result = svd.solve(b)?;
+    for (i, &scale) in scales.iter().enumerate() {
+        for j in 0..result.shape().1 {
+            result.div_element_mut((i, j), scale);
+            if !result.get((i, j)).is_finite() {
+                return Err(Failed::fit(
+                    "SVD coefficient is not finite in the original units",
+                ));
+            }
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::linalg::basic::arrays::Array;
     use crate::linalg::basic::matrix::DenseMatrix;
     use crate::linear::sample_weight::test_data;
+
+    fn check_feature_units<T: RealNumber>(scales: &[f64], tolerance: f64) {
+        let t = |v| T::from_f64(v).unwrap();
+        let y = vec![t(1.), t(5.), t(-5.), t(-1.), t(2.), t(8.)];
+        for &scale in scales {
+            // y = 2 * (x0 / scale) - 3 * x1 + 3.
+            let x = DenseMatrix::from_2d_array(&[
+                &[t(-scale), t(0.)],
+                &[t(scale), t(0.)],
+                &[t(-scale), t(2.)],
+                &[t(scale), t(2.)],
+                &[t(scale), t(1.)],
+                &[t(scale), t(-1.)],
+            ])
+            .unwrap();
+            let query = DenseMatrix::from_2d_array(&[&[t(2. * scale), t(1.)]]).unwrap();
+            for params in [
+                LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::QR),
+                LinearRegressionParameters::default(),
+            ] {
+                for weighted in [false, true] {
+                    let model = if weighted {
+                        LinearRegression::fit_with_weights(
+                            &x,
+                            &y,
+                            &[1., 2., 3., 1., 2., 1.],
+                            params.clone(),
+                        )
+                    } else {
+                        LinearRegression::fit(&x, &y, params.clone())
+                    }
+                    .unwrap();
+                    let prediction = model.predict(&query).unwrap()[0].to_f64().unwrap();
+                    assert!(
+                        (prediction - 4.).abs() < tolerance,
+                        "{params:?}, {weighted}, {scale}: {prediction}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn linear_feature_units_f32() {
+        check_feature_units::<f32>(&[1., 1e-8, 1e8], 1e-4);
+    }
+
+    #[test]
+    fn linear_feature_units_f64() {
+        check_feature_units::<f64>(&[1., 1e-8, 1e8, 1e-18], 1e-10);
+    }
+
+    #[test]
+    fn linear_feature_units_dependent_columns() {
+        check_dependent_columns::<f32>();
+        check_dependent_columns::<f64>();
+    }
+
+    fn check_dependent_columns<T: RealNumber>() {
+        let t = |v| T::from_f64(v).unwrap();
+        let x = DenseMatrix::from_2d_array(&[
+            &[t(-1.), t(-1e8)],
+            &[t(0.), t(0.)],
+            &[t(1.), t(1e8)],
+            &[t(2.), t(2e8)],
+        ])
+        .unwrap();
+        let y = vec![t(1.), t(3.), t(5.), t(7.)];
+        let original = x
+            .h_stack(&DenseMatrix::ones(4, 1))
+            .svd_solve_mut(DenseMatrix::new(4, 1, y.clone(), false).unwrap())
+            .unwrap();
+        let model = LinearRegression::fit(&x, &y, Default::default()).unwrap();
+        for j in 0..2 {
+            assert_eq!(model.coefficients().get((j, 0)), original.get((j, 0)));
+        }
+        assert_eq!(model.intercept(), original.get((2, 0)));
+    }
 
     #[test]
     fn search_parameters() {
