@@ -9,9 +9,9 @@
 
 use crate::linalg::basic::arrays::ArrayView1;
 use crate::numbers::basenum::Number;
+use core::fmt::Debug;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use std::fmt::Debug;
 
 /// Impurity measure that a tree uses to select splits.
 pub(crate) trait Criterion {
@@ -431,7 +431,7 @@ impl Criterion for EntropyCriterion {
                     + kl_term(*f, p * false_side.mass / m, -delta)
             })
             .sum();
-        s / std::f64::consts::LN_2 // convert to log base 2 from ln
+        s / core::f64::consts::LN_2 // convert to log base 2 from ln
     }
 
     fn leaf_value(&self, stats: &Self::Stats, slot: u32, store: &mut Vec<f32>) -> Self::Output {

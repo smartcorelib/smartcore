@@ -1,8 +1,8 @@
 #![expect(clippy::suspicious_operation_groupings)]
 
 // TODO: Add documentation
-use std::default::Default;
-use std::fmt::Debug;
+use core::default::Default;
+use core::fmt::Debug;
 
 use crate::linalg::basic::arrays::Array1;
 use crate::numbers::floatnum::FloatNumber;

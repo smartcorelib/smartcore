@@ -1,4 +1,4 @@
-use std::default::Default;
+use core::default::Default;
 
 use crate::linalg::basic::arrays::Array1;
 use crate::numbers::floatnum::FloatNumber;

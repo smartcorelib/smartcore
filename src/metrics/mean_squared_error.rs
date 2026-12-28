@@ -19,7 +19,7 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,8 @@ use crate::metrics::Metrics;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 /// Mean Squared Error
+///
+/// The squared errors are computed and summed in `f64`.
 pub struct MeanSquareError<T> {
     _phantom: PhantomData<T>,
 }
@@ -62,13 +64,13 @@ impl<T: Number + FloatNumber> Metrics<T> for MeanSquareError<T> {
         }
 
         let n = y_true.shape();
-        let mut rss = T::zero();
+        let mut rss = 0.0_f64;
         for i in 0..n {
-            let res = *y_true.get(i) - *y_pred.get(i);
+            let res = y_true.get(i).to_f64().unwrap() - y_pred.get(i).to_f64().unwrap();
             rss += res * res;
         }
 
-        rss.to_f64().unwrap() / n as f64
+        rss / n as f64
     }
 }
 
@@ -90,5 +92,20 @@ mod tests {
 
         assert!((score1 - 0.375).abs() < 1e-8);
         assert!((score2 - 0.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn mean_squared_error_f32() {
+        // The sum of the squared errors, 16777219, is not exact in f32.
+        let y_true: Vec<f32> = vec![4096., 1., 1., 1.];
+        let y_pred: Vec<f32> = vec![0.; 4];
+
+        let score: f64 = MeanSquareError::new().get_score(&y_true, &y_pred);
+
+        assert_eq!(score, 4194304.75);
     }
 }
