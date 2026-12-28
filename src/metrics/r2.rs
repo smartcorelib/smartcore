@@ -19,7 +19,7 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -208,7 +208,7 @@ mod tests {
         let y_true: Vec<f32> = vec![0.1; 10];
         let mut y_pred: Vec<f32> = y_true.clone();
         y_pred[0] = 0.2;
-        assert_ne!(y_true.mean_by() as f32, 0.1);
+        assert_ne!(y_true.iter().sum::<f32>() / 10.0, 0.1);
 
         assert_eq!(R2::new().get_score(&y_true, &y_true), 1.0);
         assert_eq!(R2::new().get_score(&y_true, &y_pred), 0.0);

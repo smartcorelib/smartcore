@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::linalg::basic::arrays::ArrayView1;
 use crate::numbers::basenum::Number;
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 use crate::metrics::Metrics;
 

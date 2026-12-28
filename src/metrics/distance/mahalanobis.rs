@@ -43,9 +43,9 @@
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
 #![expect(non_snake_case)]
 
+use core::marker::PhantomData;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use std::marker::PhantomData;
 
 use super::Distance;
 use crate::linalg::basic::arrays::{Array, Array2, ArrayView1};

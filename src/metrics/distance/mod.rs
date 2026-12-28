@@ -28,7 +28,7 @@ pub mod manhattan;
 /// A generalization of both the Euclidean distance and the Manhattan distance.
 pub mod minkowski;
 
-use std::cmp::{Eq, Ordering, PartialOrd};
+use core::cmp::{Eq, Ordering, PartialOrd};
 
 use crate::linalg::basic::arrays::Array2;
 use crate::linalg::traits::lu::LUDecomposable;

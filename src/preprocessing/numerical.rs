@@ -27,7 +27,7 @@
 //!     ]).unwrap()
 //! );
 //! ```
-use std::marker::PhantomData;
+use core::marker::PhantomData;
 
 use crate::api::{Transformer, UnsupervisedEstimator};
 use crate::error::{Failed, FailedError};
@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 /// Configure Behaviour of `StandardScaler`.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Clone, Debug, Copy, Eq, PartialEq)]
 #[must_use]
 pub struct StandardScalerParameters {

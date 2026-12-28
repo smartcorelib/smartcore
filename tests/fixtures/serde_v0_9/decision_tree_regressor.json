@@ -1,0 +1,92 @@
+{
+  "tree_regressor": {
+    "nodes": [
+      {
+        "Inner": {
+          "split_feature": 1,
+          "split_value": 2.5,
+          "split_score": 300.0,
+          "true_child": 1
+        }
+      },
+      {
+        "Inner": {
+          "split_feature": 1,
+          "split_value": 1.5,
+          "split_score": 0.5,
+          "true_child": 9
+        }
+      },
+      {
+        "Inner": {
+          "split_feature": 0,
+          "split_value": 4.5,
+          "split_score": 100.0,
+          "true_child": 3
+        }
+      },
+      {
+        "Inner": {
+          "split_feature": 0,
+          "split_value": 3.5,
+          "split_score": 0.5,
+          "true_child": 7
+        }
+      },
+      {
+        "Inner": {
+          "split_feature": 0,
+          "split_value": 5.5,
+          "split_score": 0.5,
+          "true_child": 5
+        }
+      },
+      {
+        "Leaf": {
+          "output": 28.0
+        }
+      },
+      {
+        "Leaf": {
+          "output": 27.0
+        }
+      },
+      {
+        "Leaf": {
+          "output": 18.0
+        }
+      },
+      {
+        "Leaf": {
+          "output": 17.0
+        }
+      },
+      {
+        "Leaf": {
+          "output": 7.0
+        }
+      },
+      {
+        "Leaf": {
+          "output": 8.0
+        }
+      }
+    ],
+    "parameters": {
+      "max_depth": null,
+      "min_samples_leaf": 1,
+      "min_samples_split": 2,
+      "seed": 42,
+      "splitter": "Best"
+    },
+    "depth": 4,
+    "root_mass": 6.0,
+    "leaf_probabilities": [],
+    "n_leaves": 6,
+    "_phantom_tx": null,
+    "_phantom_ty": null,
+    "_phantom_x": null,
+    "_phantom_y": null
+  },
+  "num_features": 2
+}
