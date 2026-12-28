@@ -454,19 +454,19 @@ mod tests {
     )]
     #[test]
     fn values_one_rounding_step_apart() {
-        // The midpoint of the first two values rounds to the first one.
-        let x =
-            DenseMatrix::from_2d_array(&[&[1e7], &[10000000.000000002], &[2e7], &[2e7]]).unwrap();
-        let parameters = KMeansParameters {
-            seed: Some(0),
-            ..Default::default()
-        };
-        let kmeans: KMeans<f64, i32, _, Vec<i32>> = KMeans::fit(&x, parameters).unwrap();
+        for [a, b] in [
+            [1e7, 10000000.000000002],
+            [10000000.000000002, 10000000.000000004],
+        ] {
+            let x = DenseMatrix::from_2d_array(&[&[a], &[b]]).unwrap();
+            let parameters = KMeansParameters {
+                seed: Some(0),
+                ..Default::default()
+            };
+            let kmeans: KMeans<f64, i32, _, Vec<i32>> = KMeans::fit(&x, parameters).unwrap();
 
-        let labels = kmeans.predict(&x).unwrap();
-        assert_eq!(labels[0], labels[1]);
-        assert_eq!(labels[2], labels[3]);
-        assert_ne!(labels[0], labels[2]);
+            assert_eq!(kmeans.size, [1, 1]);
+        }
     }
 
     #[cfg_attr(
