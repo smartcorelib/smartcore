@@ -276,6 +276,12 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             &mut point_set,
             &mut consumed_set,
         );
+
+        // `find` and `find_radius` report points only from child nodes. The root of a
+        // tree with one point is a leaf, so it needs a child for this point.
+        if self.root.children.is_empty() {
+            self.root.children.push(self.new_leaf(idx));
+        }
     }
 
     fn batch_insert(
@@ -490,6 +496,18 @@ mod tests {
         knn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let knn: Vec<i32> = knn.iter().map(|v| *v.2).collect();
         assert_eq!(vec!(3, 4, 5, 6, 7), knn);
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_single_point() {
+        let tree = CoverTree::new(vec![4], SimpleDistance {}).unwrap();
+
+        assert_eq!(vec![(0, 1.0, &4)], tree.find(&5, 1).unwrap());
+        assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
+        assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
     }
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
