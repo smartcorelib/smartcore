@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `linear`: `LinearRegression::summary` returns a `LinearRegressionSummary` with the standard errors and the t-statistics of the coefficients and of the intercept, the residual standard error, R², the adjusted R² and the F-statistic. It supports models with one target (#106).
+- `linear`: `LinearRegression::summary` returns a `LinearRegressionSummary` with the standard errors and the t-statistics of the coefficients and of the intercept, the residual standard error, R², the adjusted R² and the F-statistic. It supports unweighted fits with one target. The change is additive (#106).
 
 ## [0.10.0] - 2026-12-28
 

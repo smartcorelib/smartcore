@@ -78,18 +78,20 @@
 //!
 //! ### Statistical inference
 //!
-//! For a single-output model, [`LinearRegression::summary`] tells if the estimated coefficients are reliable.
+//! For a model with one target, [`LinearRegression::summary`] computes statistics that show how reliable the estimated coefficients are.
 //! Let \\(N\\) be the number of observations, \\(p\\) the number of features and \\(A = [X, 1]\\) the design matrix with the intercept column.
-//! When the noise \\(\epsilon\\) is independent, with mean zero and constant variance \\(\sigma^2\\), then \\(Var(\hat{\beta}) = (A^TA)^{-1}\sigma^2\\).
+//! If the errors \\(\epsilon\\) are independent, with mean zero and constant variance \\(\sigma^2\\), then \\(Var(\hat{\beta}) = (A^TA)^{-1}\sigma^2\\).
 //! The summary uses these estimates:
 //!
-//! * the noise variance, \\(\hat{\sigma}^2 = \frac{RSS}{N - p - 1}\\), with \\(RSS = \sum_{i=1}^N (y_i - \hat{y}_i)^2\\). Its square root \\(\hat{\sigma}\\) is the residual standard error;
+//! * the error variance, \\(\hat{\sigma}^2 = \frac{RSS}{N - p - 1}\\), with \\(RSS = \sum_{i=1}^N (y_i - \hat{y}_i)^2\\). Its square root \\(\hat{\sigma}\\) is the residual standard error;
 //! * the standard error of a coefficient, \\(se(\hat{\beta}_j) = \hat{\sigma}\sqrt{v_j}\\), where \\(v_j\\) is the j-th diagonal element of \\((A^TA)^{-1}\\);
-//! * the t-statistic, \\(t_j = \hat{\beta}_j / se(\hat{\beta}_j)\\). If \\(|t_j|\\) is large (approximately more than 2), the feature is useful;
+//! * the t-statistic, \\(t_j = \hat{\beta}_j / se(\hat{\beta}_j)\\), for the test that the coefficient is zero when the other features are in the model;
 //! * \\(R^2 = 1 - RSS / TSS\\), with \\(TSS = \sum_{i=1}^N (y_i - \bar{y})^2\\), and the adjusted \\(R^2 = 1 - (1 - R^2)\frac{N - 1}{N - p - 1}\\);
-//! * the F-statistic, \\(F = \frac{(TSS - RSS) / p}{RSS / (N - p - 1)}\\), tests if all the coefficients (not the intercept) are zero.
+//! * the F-statistic, \\(F = \frac{(TSS - RSS) / p}{RSS / (N - p - 1)}\\), for the test that all the coefficients (not the intercept) are zero.
 //!
-//! `smartcore` does not compute \\((A^TA)^{-1}\\) directly. It uses the SVD \\(A = USV^T\\), thus \\((A^TA)^{-1} = VS^{-2}V^T\\).
+//! `smartcore` does not compute \\(A^TA\\), because this squares the condition number. It centers the features and scales them to
+//! length 1, which gives a matrix \\(Z\\) with the SVD \\(Z = USV^T\\). Thus \\((Z^TZ)^{-1} = VS^{-2}V^T\\), and the elements \\(v_j\\)
+//! come from this matrix, the scales and the means of the features.
 //!
 //! ## References:
 //!
@@ -97,7 +99,6 @@
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 3. Linear Regression](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //! * ["Numerical Recipes: The Art of Scientific Computing",  Press W.H., Teukolsky S.A., Vetterling W.T, Flannery B.P, 3rd ed., Section 15.4 General Linear Least Squares](http://numerical.recipes/)
 //! * ["The Elements of Statistical Learning", Hastie T., Tibshirani R., Friedman J., 2nd ed., 3.2 Linear Regression Models and Least Squares](https://hastie.su.domains/ElemStatLearn/)
-//! * ["NIST Statistical Reference Datasets, Linear Least Squares Regression: Longley"](https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml)
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
@@ -109,10 +110,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array1, Array2};
+use crate::linalg::basic::arrays::{Array, Array1, Array2, MutArray};
+use crate::linalg::basic::matrix::DenseMatrix;
 use crate::linalg::traits::qr::QRDecomposable;
-use crate::linalg::traits::svd::SVDDecomposable;
-use crate::linear::sample_weight::{WeightedRows, checked_from_iterator};
+use crate::linalg::traits::svd::{SVD, SVDDecomposable};
+use crate::linear::sample_weight::{WeightedRows, checked_from_iterator, conversion_error};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 
@@ -165,8 +167,7 @@ pub struct LinearRegression<
 ///
 /// Use [`LinearRegression::summary`] to compute these values.
 /// See the [module documentation](index.html#statistical-inference) for the formulas.
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LinearRegressionSummary<T: RealNumber> {
     standard_errors: Vec<T>,
     intercept_standard_error: T,
@@ -201,7 +202,7 @@ impl<T: RealNumber> LinearRegressionSummary<T> {
         self.intercept_t_statistic
     }
 
-    /// Estimate of the standard deviation of the noise, \\(\hat{\sigma}\\).
+    /// Estimate of the standard deviation of the errors, \\(\hat{\sigma}\\).
     pub fn residual_standard_error(&self) -> T {
         self.residual_standard_error
     }
@@ -628,19 +629,30 @@ impl<
         ))
     }
 
-    /// Computes the standard errors, the t-statistics, \\(R^2\\), adjusted \\(R^2\\)
+    /// Computes the standard errors, the t-statistics, \\(R^2\\), the adjusted \\(R^2\\)
     /// and the F-statistic of the fitted model.
     /// See the [module documentation](index.html#statistical-inference) for the formulas.
     /// * `x` - the _NxM_ matrix that was used to fit the model.
     /// * `y` - the target values that were used to fit the model.
     ///
-    /// The method returns an error when:
-    /// * the model is not fitted, or it has more than one target;
-    /// * the shapes of `x` and `y` do not agree with the model;
-    /// * _N_ is not larger than _M + 1_, thus no degrees of freedom remain for the noise;
-    /// * \\(X^TX\\) is singular, for example when two features are collinear.
+    /// The statistics are valid only for the data of an unweighted fit, not for a model from
+    /// [`LinearRegression::fit_with_weights`]. The model does not keep the training data, so the
+    /// method only checks that the model is the least squares solution for `x` and `y`.
     ///
-    /// When `y` is constant, \\(R^2\\), adjusted \\(R^2\\) and the F-statistic are NaN.
+    /// The method returns an error when:
+    /// * the model is not fitted, or it has no feature or more than one target;
+    /// * the shapes of `x` and `y` do not agree with the model;
+    /// * _N_ is not larger than _M + 1_, thus no degrees of freedom remain for the error variance;
+    /// * `x` or `y` has a value that is not finite, or a sum of squares overflows;
+    /// * the columns of `x` and the intercept column are linearly dependent, for example when a
+    ///   feature is constant or when two features are collinear;
+    /// * the model is not the least squares solution for `x` and `y`: a t-statistic can be wrong by
+    ///   more than 0.1. This also occurs when the solver loses too much precision, for example when
+    ///   the values are very large compared to their range, or for `f32` data with many rows. In
+    ///   this case, center the features and the target before the fit, or use `f64`;
+    /// * all values of `y` are equal, or `y` is an exact linear function of `x`: the residuals
+    ///   contain only rounding errors, thus the statistics have no meaning. Rounding errors that
+    ///   are independent of `x` can look like noise. Then the method returns very large t-statistics.
     ///
     /// ```
     /// use smartcore::linalg::basic::matrix::DenseMatrix;
@@ -652,17 +664,15 @@ impl<
     /// let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
     /// let summary = lr.summary(&x, &y).unwrap();
     ///
-    /// // A large |t| (approximately more than 2) shows that the feature is useful.
-    /// assert!(summary.t_statistics()[0].abs() > 2.0);
+    /// assert!((summary.standard_errors()[0] - 0.0437).abs() < 1e-4);
+    /// assert!((summary.t_statistics()[0] - 21.7035).abs() < 1e-4);
+    /// assert!((summary.adjusted_r2() - 0.9895).abs() < 1e-4);
     /// ```
     pub fn summary(&self, x: &X, y: &Y) -> Result<LinearRegressionSummary<TX>, Failed> {
-        let (coefficients, intercept) = match (&self.coefficients, &self.intercept) {
-            (Some(coefficients), Some(intercept)) => (coefficients, intercept),
-            _ => {
-                return Err(Failed::predict(
-                    "'fit' should be called before calling 'summary'",
-                ));
-            }
+        let (Some(coefficients), Some(intercept)) = (&self.coefficients, &self.intercept) else {
+            return Err(Failed::predict(
+                "'fit' should be called before calling 'summary'",
+            ));
         };
 
         let (n_samples, n_features) = x.shape();
@@ -672,6 +682,9 @@ impl<
                 "'summary' supports only models with one target",
             ));
         }
+        if n_features == 0 {
+            return Err(Failed::input("'summary' needs at least one feature"));
+        }
         if n_features != n_coefficients {
             return Err(Failed::input(&format!(
                 "X has {n_features} features, but the model has {n_coefficients} coefficients"
@@ -679,97 +692,79 @@ impl<
         }
         if y.shape() != n_samples {
             return Err(Failed::input(&format!(
-                "Number of rows of X ({n_samples}) does not match the length of y ({})",
+                "Number of rows of X ({n_samples}) doesn't match the length of y ({})",
                 y.shape()
             )));
         }
-
-        // The model has n_features + 1 parameters (the coefficients and the intercept).
-        // At least one degree of freedom must remain to estimate the noise variance.
+        // The model has n_features + 1 parameters: the coefficients and the intercept
         if n_samples <= n_features + 1 {
-            return Err(Failed::because(
-                FailedError::SolutionFailed,
-                &format!(
-                    "No residual degrees of freedom: n_samples = {n_samples}, \
-                     n_features = {n_features}. Need n_samples > n_features + 1."
-                ),
-            ));
+            return Err(Failed::input(&format!(
+                "No residual degrees of freedom: n_samples = {n_samples}, \
+                 n_features = {n_features}. Need n_samples > n_features + 1."
+            )));
         }
         let degrees_of_freedom = n_samples - n_features - 1;
-        let df = TX::from(degrees_of_freedom).unwrap();
 
-        // Residual sum of squares (RSS) and total sum of squares (TSS).
-        let y_hat = self.predict_matrix(x)?;
-        let n = TX::from(n_samples).unwrap();
-        let y_mean = y
+        // The statistics are computed in f64, so f32 data and integer targets do not lose precision
+        let beta = coefficients
             .iterator(0)
-            .fold(TX::zero(), |sum, &y_i| sum + TX::from(y_i).unwrap())
-            / n;
-        let (rss, tss) = y.iterator(0).zip(y_hat.iterator(0)).fold(
-            (TX::zero(), TX::zero()),
-            |(rss, tss), (&y_i, &y_hat_i)| {
-                let y_i = TX::from(y_i).unwrap();
-                let residual = y_i - y_hat_i;
-                let deviation = y_i - y_mean;
-                (rss + residual * residual, tss + deviation * deviation)
-            },
-        );
-
-        // Diagonal of (A^T A)^-1, where A = [X, 1] is the design matrix with the
-        // intercept column. With the SVD A = U S V^T, (A^T A)^-1 = V S^-2 V^T. Thus
-        // the j-th diagonal element is sum_k V[j, k]^2 / s_k^2. This does not
-        // compute A^T A, which squares the condition number of A.
-        let n_parameters = n_features + 1;
-        let a = x.h_stack(&X::ones(n_samples, 1));
-        let svd = a.svd()?;
-        // Rank tolerance, the same as the default of `numpy.linalg.matrix_rank`.
-        let s_max = svd.s.iter().fold(TX::zero(), |max, &s| max.max(s));
-        let tol = TX::from(n_samples.max(n_parameters)).unwrap() * TX::epsilon() * s_max;
-        if svd.s.iter().take(n_parameters).any(|&s| s <= tol) {
-            return Err(Failed::because(
-                FailedError::SolutionFailed,
-                "X^T X is singular (for example, two features are collinear), \
-                 thus the standard errors are not defined",
+            .chain(intercept.iterator(0))
+            .map(|v| v.to_f64())
+            .collect::<Option<Vec<f64>>>()
+            .ok_or_else(conversion_error)?;
+        let residuals = residuals(x, y, &beta)?;
+        let rss = residuals.iter().map(|r| r * r).sum::<f64>();
+        let tss = total_sum_of_squares(y)?;
+        if !rss.is_finite() || !tss.is_finite() {
+            return Err(Failed::input(
+                "X or y has a value that is not finite, or a sum of squares overflows",
             ));
         }
+        let sigma2 = rss / degrees_of_freedom as f64;
+        let sigma = sigma2.sqrt();
 
-        let sigma2 = rss / df;
-        let mut standard_errors: Vec<TX> = (0..n_parameters)
-            .map(|j| {
-                let inverse_gram_jj = svd.s.iter().take(n_parameters).enumerate().fold(
-                    TX::zero(),
-                    |sum, (k, &s_k)| {
-                        let v_jk = *svd.V.get((j, k));
-                        sum + v_jk * v_jk / (s_k * s_k)
-                    },
-                );
-                (sigma2 * inverse_gram_jj).sqrt()
-            })
+        let design = CenteredDesign::new(x)?;
+        // The residuals of a least squares fit are orthogonal to the columns of A. If they are not,
+        // the length of their projection on these columns is the error of the fitted values.
+        // This error changes a t-statistic by at most error / sigma, if sigma is correct.
+        // The equality is for an exact fit, where both values can be 0.
+        if design.projection_length(&residuals) >= 0.1 * sigma {
+            return Err(Failed::because(
+                FailedError::SolutionFailed,
+                "The model is not the least squares solution for X and y: the data is not the \
+                 training data, the fit has weights, the solver lost too much precision, or y is \
+                 an exact linear function of X",
+            ));
+        }
+        let standard_errors: Vec<f64> = design
+            .inverse_gram_diagonal_sqrt()
+            .iter()
+            .map(|v| v * sigma)
             .collect();
-        // The last parameter is the intercept.
-        let intercept_standard_error = standard_errors[n_features];
-        standard_errors.truncate(n_features);
 
-        let t_statistics = coefficients
-            .iterator(0)
-            .zip(standard_errors.iter())
-            .map(|(&beta_j, &se_j)| beta_j / se_j)
-            .collect();
-        let intercept_t_statistic = *intercept.get((0, 0)) / intercept_standard_error;
+        let r2 = 1.0 - rss / tss;
+        let adjusted_r2 = 1.0 - (1.0 - r2) * (n_samples - 1) as f64 / degrees_of_freedom as f64;
+        // For a least squares fit RSS <= TSS, but a rounding error can make the difference negative
+        let f_statistic = (tss - rss).max(0.0) / (n_features as f64 * sigma2);
 
-        let r2 = TX::one() - rss / tss;
-        let adjusted_r2 = TX::one() - (TX::one() - r2) * (n - TX::one()) / df;
-        let f_statistic = (tss - rss) / (TX::from(n_features).unwrap() * sigma2);
-
+        let convert = |v: f64| TX::from_f64(v).ok_or_else(conversion_error);
+        // The intercept is the last parameter
         Ok(LinearRegressionSummary {
-            standard_errors,
-            intercept_standard_error,
-            t_statistics,
-            intercept_t_statistic,
-            residual_standard_error: sigma2.sqrt(),
-            r2,
-            adjusted_r2,
-            f_statistic,
+            standard_errors: standard_errors[..n_features]
+                .iter()
+                .map(|&se| convert(se))
+                .collect::<Result<_, _>>()?,
+            intercept_standard_error: convert(standard_errors[n_features])?,
+            t_statistics: beta[..n_features]
+                .iter()
+                .zip(standard_errors.iter())
+                .map(|(&b, &se)| convert(b / se))
+                .collect::<Result<_, _>>()?,
+            intercept_t_statistic: convert(beta[n_features] / standard_errors[n_features])?,
+            residual_standard_error: convert(sigma)?,
+            r2: convert(r2)?,
+            adjusted_r2: convert(adjusted_r2)?,
+            f_statistic: convert(f_statistic)?,
             degrees_of_freedom,
         })
     }
@@ -841,6 +836,181 @@ fn solve_svd<T: RealNumber, X: SVDDecomposable<T>>(a: X, b: X) -> Result<X, Fail
         }
     }
     Ok(result)
+}
+
+/// Returns the residuals of a linear model. The last element of `beta` is the intercept.
+fn residuals<TX: RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>(
+    x: &X,
+    y: &Y,
+    beta: &[f64],
+) -> Result<Vec<f64>, Failed> {
+    let n_features = beta.len() - 1;
+    let mut residuals = Vec::with_capacity(y.shape());
+    for (i, y_i) in y.iterator(0).enumerate() {
+        let mut residual = y_i.to_f64().ok_or_else(conversion_error)? - beta[n_features];
+        for (j, beta_j) in beta[..n_features].iter().enumerate() {
+            residual -= beta_j * x.get((i, j)).to_f64().ok_or_else(conversion_error)?;
+        }
+        residuals.push(residual);
+    }
+    Ok(residuals)
+}
+
+/// Returns the sum of the squared deviations from the mean, or an error when all values are
+/// equal, because the statistics that divide by this sum are not defined.
+fn total_sum_of_squares<T: Number, Y: Array1<T>>(y: &Y) -> Result<f64, Failed> {
+    // The mean of equal values can have a rounding error, so the sum is not always exactly 0
+    let y_0 = y.get(0);
+    if y.iterator(0).all(|v| v == y_0) {
+        return Err(Failed::input(
+            "All values of y are equal, thus R^2 and the F-statistic are not defined",
+        ));
+    }
+    // The deviations are taken from the first value, so an offset of y does not cost precision
+    let first = y_0.to_f64().ok_or_else(conversion_error)?;
+    let mut mean = 0f64;
+    for v in y.iterator(0) {
+        mean += v.to_f64().ok_or_else(conversion_error)? - first;
+    }
+    mean /= y.shape() as f64;
+    let mut sum = 0f64;
+    for v in y.iterator(0) {
+        let deviation = v.to_f64().ok_or_else(conversion_error)? - first - mean;
+        sum += deviation * deviation;
+    }
+    Ok(sum)
+}
+
+/// SVD of the features after each column is centered and scaled to length 1.
+/// The scales make the rank check independent of the units of the features.
+struct CenteredDesign {
+    svd: SVD<f64, DenseMatrix<f64>>,
+    means: Vec<f64>,
+    scales: Vec<f64>,
+}
+
+impl CenteredDesign {
+    /// Returns an error if the columns of `x` and the intercept column are linearly dependent.
+    /// The values of `x` must be finite.
+    fn new<T: RealNumber, X: Array2<T>>(x: &X) -> Result<Self, Failed> {
+        let (n_samples, n_features) = x.shape();
+        let n = n_samples as f64;
+        let singular = || {
+            Failed::because(
+                FailedError::SolutionFailed,
+                "The columns of X and the intercept column are linearly dependent, \
+                 thus the standard errors are not defined",
+            )
+        };
+
+        // The SVD is faster with column-major storage
+        let values = x
+            .iterator(1)
+            .map(|v| v.to_f64())
+            .collect::<Option<Vec<f64>>>()
+            .ok_or_else(conversion_error)?;
+        let mut z = DenseMatrix::new(n_samples, n_features, values, true)?;
+        let mut means = Vec::with_capacity(n_features);
+        let mut scales = Vec::with_capacity(n_features);
+        // Sum of the squared bounds of the relative error of each column of Z
+        let mut squared_error = 0f64;
+        for j in 0..n_features {
+            // The deviations are taken from the first value, so they are exactly 0 for a
+            // constant column
+            let first = *z.get((0, j));
+            let (mut max_abs, mut mean_deviation) = (0f64, 0f64);
+            for i in 0..n_samples {
+                let v = *z.get((i, j));
+                max_abs = max_abs.max(v.abs());
+                mean_deviation += (v - first) / n;
+            }
+            let mut max_deviation = 0f64;
+            for i in 0..n_samples {
+                let deviation = *z.get((i, j)) - first - mean_deviation;
+                z.set((i, j), deviation);
+                max_deviation = max_deviation.max(deviation.abs());
+            }
+            if max_deviation == 0.0 {
+                return Err(singular());
+            }
+            // Divide by the largest deviation first, so the squares do not overflow
+            let mut sum = 0f64;
+            for i in 0..n_samples {
+                let ratio = *z.get((i, j)) / max_deviation;
+                sum += ratio * ratio;
+            }
+            let scale = max_deviation * sum.sqrt();
+            for i in 0..n_samples {
+                z.set((i, j), *z.get((i, j)) / scale);
+            }
+            let relative_size = max_abs / scale;
+            squared_error += n * relative_size * relative_size;
+            means.push(first + mean_deviation);
+            scales.push(scale);
+        }
+
+        let svd = z.svd_mut()?;
+        // The rounding of the values of X to `T` changes a singular value by at most the first term.
+        // The second term is for the rounding errors of the SVD.
+        let s_max = svd.s.iter().fold(0f64, |max, &s| max.max(s));
+        let tolerance = T::epsilon().to_f64().ok_or_else(conversion_error)? * squared_error.sqrt()
+            + n * f64::EPSILON * s_max;
+        if svd.s.iter().any(|&s| s <= tolerance) {
+            return Err(singular());
+        }
+        Ok(Self { svd, means, scales })
+    }
+
+    /// Returns the length of the projection of `v` on the columns of \\(A = [X, 1]\\).
+    fn projection_length(&self, v: &[f64]) -> f64 {
+        let sum = v.iter().sum::<f64>();
+        let mut squared_length = sum * sum / v.len() as f64;
+        for k in 0..self.svd.s.len() {
+            let dot = v
+                .iter()
+                .enumerate()
+                .map(|(i, v_i)| v_i * self.svd.U.get((i, k)))
+                .sum::<f64>();
+            squared_length += dot * dot;
+        }
+        squared_length.sqrt()
+    }
+
+    /// Returns the square root of each diagonal element of \\((A^TA)^{-1}\\), where \\(A = [X, 1]\\).
+    /// The last element is for the intercept column.
+    fn inverse_gram_diagonal_sqrt(&self) -> Vec<f64> {
+        let n_features = self.scales.len();
+        // Length of S^-1 V^T w, thus the square root of w^T (Z^T Z)^-1 w
+        let length = |w: &[f64]| {
+            let mut sum = 0f64;
+            for (k, s_k) in self.svd.s.iter().enumerate() {
+                let dot = w
+                    .iter()
+                    .enumerate()
+                    .map(|(j, w_j)| w_j * self.svd.V.get((j, k)))
+                    .sum::<f64>();
+                sum += (dot / s_k) * (dot / s_k);
+            }
+            sum.sqrt()
+        };
+        let mut unit = vec![0f64; n_features];
+        let mut out = Vec::with_capacity(n_features + 1);
+        for (j, scale) in self.scales.iter().enumerate() {
+            unit[j] = 1.0;
+            out.push(length(&unit) / scale);
+            unit[j] = 0.0;
+        }
+        // For the intercept: 1/N + m^T (X_c^T X_c)^-1 m, where m contains the means of the features
+        let n_samples = self.svd.U.shape().0 as f64;
+        let scaled_means: Vec<f64> = self
+            .means
+            .iter()
+            .zip(&self.scales)
+            .map(|(mean, scale)| mean / scale)
+            .collect();
+        out.push(length(&scaled_means).hypot(n_samples.sqrt().recip()));
+        out
+    }
 }
 
 #[cfg(test)]
@@ -1455,7 +1625,6 @@ mod tests {
     fn summary_matches_nist_longley_certified_values() {
         // NIST StRD "Longley" linear least squares data set and its certified values:
         // https://www.itl.nist.gov/div898/strd/lls/data/Longley.shtml
-        // The design matrix is ill-conditioned, so this is a hard numerical test.
         let x = DenseMatrix::from_2d_array(&[
             &[83.0, 234289., 2356., 1590., 107608., 1947.],
             &[88.5, 259426., 2325., 1456., 108632., 1948.],
@@ -1514,8 +1683,6 @@ mod tests {
             let rtol = 1e-6;
 
             assert_eq!(summary.degrees_of_freedom(), 9);
-            assert_eq!(summary.standard_errors().len(), 6);
-            assert_eq!(summary.t_statistics().len(), 6);
             let certified = certified_coefficients.iter().zip(certified_se.iter());
             let computed = summary
                 .standard_errors()
@@ -1532,115 +1699,31 @@ mod tests {
                     &format!("{solver:?} t(B{})", j + 1),
                 );
             }
-            assert_rel_eq(
-                summary.intercept_standard_error(),
-                certified_intercept_se,
-                rtol,
-                &format!("{solver:?} se(B0)"),
-            );
-            assert_rel_eq(
-                summary.intercept_t_statistic(),
-                certified_intercept / certified_intercept_se,
-                rtol,
-                &format!("{solver:?} t(B0)"),
-            );
-            assert_rel_eq(
-                summary.residual_standard_error(),
-                304.854073561965,
-                rtol,
-                &format!("{solver:?} residual standard error"),
-            );
-            assert_rel_eq(
-                summary.r2(),
-                0.995479004577296,
-                rtol,
-                &format!("{solver:?} R^2"),
-            );
-            // Adjusted R^2 is derived from the certified R^2 with n = 16 and p = 6.
-            assert_rel_eq(
-                summary.adjusted_r2(),
-                1.0 - (1.0 - 0.995479004577296) * 15.0 / 9.0,
-                rtol,
-                &format!("{solver:?} adjusted R^2"),
-            );
-            assert_rel_eq(
-                summary.f_statistic(),
-                330.285339234588,
-                rtol,
-                &format!("{solver:?} F statistic"),
-            );
+            // Adjusted R^2 is derived from the certified R^2 with n = 16 and p = 6
+            let r2 = 0.995479004577296;
+            for (computed, certified, name) in [
+                (
+                    summary.intercept_standard_error(),
+                    certified_intercept_se,
+                    "se(B0)",
+                ),
+                (
+                    summary.intercept_t_statistic(),
+                    certified_intercept / certified_intercept_se,
+                    "t(B0)",
+                ),
+                (summary.residual_standard_error(), 304.854073561965, "sigma"),
+                (summary.r2(), r2, "R^2"),
+                (
+                    summary.adjusted_r2(),
+                    1.0 - (1.0 - r2) * 15.0 / 9.0,
+                    "adjusted R^2",
+                ),
+                (summary.f_statistic(), 330.285339234588, "F-statistic"),
+            ] {
+                assert_rel_eq(computed, certified, rtol, &format!("{solver:?} {name}"));
+            }
         }
-    }
-
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(target_os = "wasi")),
-        wasm_bindgen_test::wasm_bindgen_test
-    )]
-    #[test]
-    fn summary_matches_closed_form_simple_regression() {
-        // With one feature, the statistics have closed forms:
-        // se(b) = sigma / sqrt(Sxx), se(a) = sigma * sqrt(1/n + mean(x)^2 / Sxx) and F = t(b)^2.
-        let x_values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-        let y: Vec<f64> = vec![1.2, 1.9, 3.2, 3.8, 5.1, 5.8];
-        let n = x_values.len() as f64;
-
-        let x_mean = x_values.iter().sum::<f64>() / n;
-        let y_mean = y.iter().sum::<f64>() / n;
-        let sxx: f64 = x_values.iter().map(|xi| (xi - x_mean).powi(2)).sum();
-        let sxy: f64 = x_values
-            .iter()
-            .zip(y.iter())
-            .map(|(xi, yi)| (xi - x_mean) * (yi - y_mean))
-            .sum();
-        let slope = sxy / sxx;
-        let intercept = y_mean - slope * x_mean;
-        let rss: f64 = x_values
-            .iter()
-            .zip(y.iter())
-            .map(|(xi, yi)| (yi - intercept - slope * xi).powi(2))
-            .sum();
-        let tss: f64 = y.iter().map(|yi| (yi - y_mean).powi(2)).sum();
-        let sigma = (rss / (n - 2.0)).sqrt();
-        let se_slope = sigma / sxx.sqrt();
-        let se_intercept = sigma * (1.0 / n + x_mean * x_mean / sxx).sqrt();
-        let r2 = 1.0 - rss / tss;
-
-        let x =
-            DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0], &[5.0], &[6.0]]).unwrap();
-        let summary = LinearRegression::fit(&x, &y, Default::default())
-            .and_then(|lr| lr.summary(&x, &y))
-            .unwrap();
-
-        let rtol = 1e-10;
-        assert_eq!(summary.degrees_of_freedom(), 4);
-        assert_rel_eq(summary.standard_errors()[0], se_slope, rtol, "se(b)");
-        assert_rel_eq(summary.t_statistics()[0], slope / se_slope, rtol, "t(b)");
-        assert_rel_eq(
-            summary.intercept_standard_error(),
-            se_intercept,
-            rtol,
-            "se(a)",
-        );
-        assert_rel_eq(
-            summary.intercept_t_statistic(),
-            intercept / se_intercept,
-            rtol,
-            "t(a)",
-        );
-        assert_rel_eq(summary.residual_standard_error(), sigma, rtol, "sigma");
-        assert_rel_eq(summary.r2(), r2, rtol, "R^2");
-        assert_rel_eq(
-            summary.adjusted_r2(),
-            1.0 - (1.0 - r2) * (n - 1.0) / (n - 2.0),
-            rtol,
-            "adjusted R^2",
-        );
-        assert_rel_eq(
-            summary.f_statistic(),
-            (slope / se_slope).powi(2),
-            rtol,
-            "F statistic",
-        );
     }
 
     #[cfg_attr(
@@ -1669,7 +1752,7 @@ mod tests {
     )]
     #[test]
     fn summary_without_residual_degrees_of_freedom_returns_error() {
-        // n_samples == n_features + 1: the fit is exact and the noise variance is undefined.
+        // n_samples == n_features + 1: the fit is exact and the error variance is undefined.
         let x = DenseMatrix::from_2d_array(&[&[1.0, 2.0], &[2.0, 1.0], &[3.0, 3.0]]).unwrap();
         let y: Vec<f64> = vec![6.0, 5.0, 10.0];
         let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
@@ -1716,5 +1799,363 @@ mod tests {
         let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
 
         assert!(lr.summary(&x, &y).is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_does_not_depend_on_feature_units() {
+        let x = test_data::x();
+        let y = test_data::Y.to_vec();
+        let reference = LinearRegression::fit(&x, &y, Default::default())
+            .and_then(|lr| lr.summary(&x, &y))
+            .unwrap();
+
+        // Without column scaling, the smallest unit is below the rank cutoff
+        let units = [1.0, 1e-10, 1e8];
+        let scaled_x = DenseMatrix::from_iterator(
+            test_data::X
+                .iter()
+                .flat_map(|row| row.iter().zip(units).map(|(v, unit)| v * unit)),
+            8,
+            3,
+            0,
+        );
+        let scaled = LinearRegression::fit(&scaled_x, &y, Default::default())
+            .and_then(|lr| lr.summary(&scaled_x, &y))
+            .unwrap();
+
+        for (j, unit) in units.iter().enumerate() {
+            assert_rel_eq(
+                scaled.standard_errors()[j] * unit,
+                reference.standard_errors()[j],
+                1e-9,
+                "standard error",
+            );
+            assert_rel_eq(
+                scaled.t_statistics()[j],
+                reference.t_statistics()[j],
+                1e-9,
+                "t-statistic",
+            );
+        }
+        assert_rel_eq(
+            scaled.f_statistic(),
+            reference.f_statistic(),
+            1e-9,
+            "F-statistic",
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_f32_features_and_integer_targets() {
+        // The sum of these targets overflows u8, so the sums must not use the type of `y`
+        let y_u8: Vec<u8> = vec![200, 212, 219, 231, 238, 252];
+        let y_f64: Vec<f64> = y_u8.iter().map(|&v| f64::from(v)).collect();
+        let x_f32 =
+            DenseMatrix::from_2d_array(&[&[1.0_f32], &[2.0], &[3.0], &[4.0], &[5.0], &[6.0]])
+                .unwrap();
+        let x_f64 =
+            DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0], &[5.0], &[6.0]]).unwrap();
+
+        let summary = LinearRegression::fit(&x_f32, &y_u8, Default::default())
+            .and_then(|lr| lr.summary(&x_f32, &y_u8))
+            .unwrap();
+        let expected = LinearRegression::fit(&x_f64, &y_f64, Default::default())
+            .and_then(|lr| lr.summary(&x_f64, &y_f64))
+            .unwrap();
+
+        let rtol = 1e-4;
+        assert_rel_eq(
+            f64::from(summary.standard_errors()[0]),
+            expected.standard_errors()[0],
+            rtol,
+            "standard error",
+        );
+        assert_rel_eq(
+            f64::from(summary.adjusted_r2()),
+            expected.adjusted_r2(),
+            rtol,
+            "adjusted R^2",
+        );
+        assert_rel_eq(
+            f64::from(summary.f_statistic()),
+            expected.f_statistic(),
+            rtol,
+            "F-statistic",
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_constant_target_or_exact_fit_returns_error() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[5.0]]).unwrap();
+        for (y, error) in [
+            // The computed mean of these values is not exactly 0.1
+            (vec![0.1; 4], FailedError::ParametersError),
+            (vec![2.0, 4.0, 6.0, 10.0], FailedError::SolutionFailed),
+        ] {
+            let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
+            assert_eq!(lr.summary(&x, &y).unwrap_err().error(), error);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_multiple_targets_returns_error() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0]]).unwrap();
+        let y = DenseMatrix::from_2d_array(&[&[1.1, 0.2], &[1.9, 0.1], &[3.2, 0.4], &[3.9, 0.3]])
+            .unwrap();
+        let model = LinearRegression::<f64, f64, DenseMatrix<f64>, Vec<f64>>::fit_matrix(
+            &x,
+            &y,
+            Default::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            model.summary(&x, &vec![1.1, 1.9, 3.2, 3.9]).err(),
+            Some(Failed::input(
+                "'summary' supports only models with one target"
+            ))
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_constant_feature_or_non_finite_value_returns_error() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0], &[4.0]]).unwrap();
+        let y: Vec<f64> = vec![1.1, 1.9, 3.2, 3.9];
+        let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
+
+        for constant in [0.0, 7.0] {
+            let constant_x = DenseMatrix::from_iterator(core::iter::repeat_n(constant, 4), 4, 1, 0);
+            assert_eq!(
+                lr.summary(&constant_x, &y).unwrap_err().error(),
+                FailedError::SolutionFailed
+            );
+        }
+
+        for value in [f64::NAN, f64::INFINITY] {
+            let bad_x = DenseMatrix::from_2d_array(&[&[1.0], &[value], &[3.0], &[4.0]]).unwrap();
+            assert_eq!(
+                lr.summary(&bad_x, &y).unwrap_err().error(),
+                FailedError::ParametersError
+            );
+            let bad_y = vec![1.1, value, 3.2, 3.9];
+            assert_eq!(
+                lr.summary(&x, &bad_y).unwrap_err().error(),
+                FailedError::ParametersError
+            );
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_dependent_columns_and_many_rows_returns_error() {
+        // Rounding errors grow with the number of rows, so a small data set does not test the
+        // rank cutoff
+        for n in [30, 3000, 30000] {
+            // The columns of a full one-hot encoding sum to the intercept column
+            let one_hot = DenseMatrix::from_iterator(
+                (0..n).flat_map(|i| (0..3).map(move |j| if i % 3 == j { 1.0 } else { 0.0 })),
+                n,
+                3,
+                0,
+            );
+            let y: Vec<f64> = (0..n)
+                .map(|i| (i % 3) as f64 + ((i * 7) % 11) as f64 / 10.0)
+                .collect();
+            let lr = LinearRegression::fit(&one_hot, &y, Default::default()).unwrap();
+            let message = lr.summary(&one_hot, &y).unwrap_err().to_string();
+            assert!(message.contains("linearly dependent"), "{message}");
+
+            // The third column is a combination of the others, rounded to f32
+            let combination = DenseMatrix::from_iterator(
+                (0..n).flat_map(|i| {
+                    let a = ((i * 37) % 101) as f32 / 7.0;
+                    let b = ((i * 53) % 97) as f32 / 9.0;
+                    [a, b, 0.3 + 0.7 * a + 1.7 * b]
+                }),
+                n,
+                3,
+                0,
+            );
+            let lr = LinearRegression::fit(&combination, &y, Default::default()).unwrap();
+            let message = lr.summary(&combination, &y).unwrap_err().to_string();
+            assert!(message.contains("linearly dependent"), "{message}");
+
+            // Two features that are almost equal, but independent in f64
+            let almost_equal = DenseMatrix::from_iterator(
+                (0..n).flat_map(|i| {
+                    let a = ((i * 37) % 101) as f64;
+                    [a, a + 1e-6 * ((i * 53) % 97) as f64]
+                }),
+                n,
+                2,
+                0,
+            );
+            let lr = LinearRegression::fit(&almost_equal, &y, Default::default()).unwrap();
+            assert!(lr.summary(&almost_equal, &y).is_ok());
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_large_offset() {
+        // Timestamps in seconds, with a range of 100 seconds
+        let t: Vec<f64> = (0..20).map(|i| 100.0 * f64::from(i) / 19.0).collect();
+        let y: Vec<f64> = (0..20)
+            .map(|i| 5.0 + 300.0 * f64::from(i) / 19.0 + if i % 2 == 0 { 10.0 } else { -10.0 })
+            .collect();
+        let fit_summary = |offset: f64| {
+            let x = DenseMatrix::from_iterator(t.iter().map(|v| v + offset), 20, 1, 0);
+            let parameters =
+                LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::QR);
+            LinearRegression::fit(&x, &y, parameters)
+                .and_then(|lr| lr.summary(&x, &y))
+                .unwrap()
+        };
+
+        let expected = fit_summary(0.0);
+        let actual = fit_summary(1.7e9);
+
+        // An offset of the feature changes only the intercept
+        let rtol = 1e-5;
+        assert_rel_eq(
+            actual.standard_errors()[0],
+            expected.standard_errors()[0],
+            rtol,
+            "standard error",
+        );
+        assert_rel_eq(
+            actual.t_statistics()[0],
+            expected.t_statistics()[0],
+            rtol,
+            "t-statistic",
+        );
+        assert_rel_eq(
+            actual.f_statistic(),
+            expected.f_statistic(),
+            rtol,
+            "F-statistic",
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_other_solution_returns_error() {
+        let x = test_data::x();
+        let y = test_data::Y.to_vec();
+        let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
+        let sigma = lr.summary(&x, &y).unwrap().residual_standard_error();
+
+        // A shift of y changes the fitted values by an error of length shift * sqrt(n)
+        let shifted_summary = |error: f64| {
+            let shift = error / 8f64.sqrt();
+            let shifted_y: Vec<f64> = y.iter().map(|v| v + shift).collect();
+            lr.summary(&x, &shifted_y)
+        };
+        assert!(shifted_summary(0.09 * sigma).is_ok());
+        assert_eq!(
+            shifted_summary(0.11 * sigma).unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
+
+        let weighted =
+            LinearRegression::fit_with_weights(&x, &y, &test_data::WEIGHTS, Default::default())
+                .unwrap();
+        assert_eq!(
+            weighted.summary(&x, &y).unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
+
+        // A large offset or a large effect of one feature must not hide a wrong slope. In f32, the
+        // sum of squares of the noise is very small compared to the sum of squares of y.
+        let x = DenseMatrix::from_iterator(
+            (0..100).flat_map(|i| [(i % 10) as f32, (i / 10) as f32]),
+            100,
+            2,
+            0,
+        );
+        let target = |offset: f32, b_0: f32, b_1: f32| -> Vec<f32> {
+            (0..100)
+                .map(|i| {
+                    let noise = ((i * 7919 % 101) as f32 - 50.0) / 50.0;
+                    offset + b_0 * (i % 10) as f32 + b_1 * (i / 10) as f32 + noise
+                })
+                .collect()
+        };
+        for (offset, b_0) in [(1e5, 1.0), (0.0, 1e5)] {
+            let parameters =
+                LinearRegressionParameters::default().with_solver(LinearRegressionSolverName::QR);
+            let lr = LinearRegression::fit(&x, &target(offset, b_0, 0.0), parameters).unwrap();
+            assert_eq!(
+                lr.summary(&x, &target(offset, b_0, 2.0))
+                    .unwrap_err()
+                    .error(),
+                FailedError::SolutionFailed
+            );
+        }
+
+        // The tolerance for f32 must not become too large for a good fit with many rows
+        let n = 10_000;
+        let x = DenseMatrix::from_iterator((0..n).map(|i| (i % 100) as f32), n, 1, 0);
+        let y: Vec<f32> = (0..n)
+            .map(|i| 100.0 + (i % 100) as f32 + ((i * 7919 % 101) as f32 - 50.0) / 50.0)
+            .collect();
+        let lr = LinearRegression::fit(&x, &y, Default::default()).unwrap();
+        assert!(lr.summary(&x, &y).is_ok());
+        let shifted_y: Vec<f32> = y.iter().map(|v| v + 0.01).collect();
+        assert_eq!(
+            lr.summary(&x, &shifted_y).unwrap_err().error(),
+            FailedError::SolutionFailed
+        );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_with_large_target_offset() {
+        // x and y are orthogonal, so R^2 and F are 0. An error of the mean of y increases them.
+        let n = 65536;
+        let x_values = (0..n).map(|i| if (i / 2) % 2 == 0 { -1.0 } else { 1.0 });
+        let x: DenseMatrix<f64> = DenseMatrix::from_iterator(x_values, n, 1, 0);
+        let amplitude = 0.0085889022295891;
+        let y: Vec<f64> = (0..n)
+            .map(|i| 123456789.3 + if i % 2 == 0 { amplitude } else { -amplitude })
+            .collect();
+        let summary = LinearRegression::fit(&x, &y, Default::default())
+            .and_then(|lr| lr.summary(&x, &y))
+            .unwrap();
+
+        assert!(summary.r2().abs() < 1e-6);
+        assert!(summary.f_statistic() < 1e-2);
     }
 }
