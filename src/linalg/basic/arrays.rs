@@ -1261,31 +1261,14 @@ pub trait Array2<T: Debug + Display + Copy + Sized>: MutArrayView2<T> + Sized + 
             "Can't concatenate arrays of different sizes"
         );
 
-        let first = &arrays[0];
-        let tail = &arrays[1..];
+        let values = arrays.iter().flat_map(|array| array.iterator(0)).cloned();
+        let (rows, cols) = if axis == 0 {
+            (arrays.len(), arrays[0].shape())
+        } else {
+            (arrays[0].shape(), arrays.len())
+        };
 
-        match axis {
-            0 => Self::from_iterator(
-                tail.iter()
-                    .fold(first.iterator(0), |acc, i| {
-                        Box::new(acc.chain(i.iterator(0)))
-                    })
-                    .cloned(),
-                arrays.len(),
-                arrays[0].shape(),
-                axis,
-            ),
-            _ => Self::from_iterator(
-                tail.iter()
-                    .fold(first.iterator(0), |acc, i| {
-                        Box::new(acc.chain(i.iterator(0)))
-                    })
-                    .cloned(),
-                arrays[0].shape(),
-                arrays.len(),
-                axis,
-            ),
-        }
+        Self::from_iterator(values, rows, cols, axis)
     }
     /// concatenate 2d array
     fn concatenate_2d<'a>(arrays: &'a [&'a dyn ArrayView2<T>], axis: u8) -> Self {
@@ -1306,43 +1289,23 @@ pub trait Array2<T: Debug + Display + Copy + Sized>: MutArrayView2<T> + Sized + 
             );
         }
 
-        let first = &arrays[0];
-        let tail = &arrays[1..];
+        let values = arrays
+            .iter()
+            .flat_map(|array| array.iterator(axis))
+            .cloned();
+        let (nrows, ncols) = if axis == 0 {
+            (
+                arrays.iter().map(|array| array.shape().0).sum(),
+                arrays[0].shape().1,
+            )
+        } else {
+            (
+                arrays[0].shape().0,
+                arrays.iter().map(|array| array.shape().1).sum(),
+            )
+        };
 
-        match axis {
-            0 => {
-                let (nrows, ncols) = (
-                    arrays.iter().map(|a| a.shape().0).sum(),
-                    arrays[0].shape().1,
-                );
-                Self::from_iterator(
-                    tail.iter()
-                        .fold(first.iterator(0), |acc, i| {
-                            Box::new(acc.chain(i.iterator(0)))
-                        })
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
-            _ => {
-                let (nrows, ncols) = (
-                    arrays[0].shape().0,
-                    (arrays.iter().map(|a| a.shape().1).sum()),
-                );
-                Self::from_iterator(
-                    tail.iter()
-                        .fold(first.iterator(1), |acc, i| {
-                            Box::new(acc.chain(i.iterator(1)))
-                        })
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
-        }
+        Self::from_iterator(values, nrows, ncols, axis)
     }
     /// merge 1d arrays
     fn merge_1d<'a>(&'a self, arrays: &'a [&'a dyn ArrayView1<T>], axis: u8, append: bool) -> Self {
@@ -1352,64 +1315,27 @@ pub trait Array2<T: Debug + Display + Copy + Sized>: MutArrayView2<T> + Sized + 
         );
         assert!(!arrays.is_empty(), "Can't merge with an empty array");
 
-        let first = &arrays[0];
-        let tail = &arrays[1..];
+        let values = arrays.iter().flat_map(|array| array.iterator(0));
+        let (nrows, ncols) = if axis == 0 {
+            (self.shape().0 + arrays.len(), self.shape().1)
+        } else {
+            (self.shape().0, self.shape().1 + arrays.len())
+        };
 
-        match (append, axis) {
-            (true, 0) => {
-                let (nrows, ncols) = (self.shape().0 + arrays.len(), self.shape().1);
-                Self::from_iterator(
-                    self.iterator(0)
-                        .chain(tail.iter().fold(first.iterator(0), |acc, i| {
-                            Box::new(acc.chain(i.iterator(0)))
-                        }))
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
-            (true, 1) => {
-                let (nrows, ncols) = (self.shape().0, self.shape().1 + arrays.len());
-                Self::from_iterator(
-                    self.iterator(1)
-                        .chain(tail.iter().fold(first.iterator(0), |acc, i| {
-                            Box::new(acc.chain(i.iterator(0)))
-                        }))
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
-            (false, 0) => {
-                let (nrows, ncols) = (self.shape().0 + arrays.len(), self.shape().1);
-                Self::from_iterator(
-                    tail.iter()
-                        .fold(first.iterator(0), |acc, i| {
-                            Box::new(acc.chain(i.iterator(0)))
-                        })
-                        .chain(self.iterator(0))
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
-            _ => {
-                let (nrows, ncols) = (self.shape().0, self.shape().1 + arrays.len());
-                Self::from_iterator(
-                    tail.iter()
-                        .fold(first.iterator(0), |acc, i| {
-                            Box::new(acc.chain(i.iterator(0)))
-                        })
-                        .chain(self.iterator(1))
-                        .cloned(),
-                    nrows,
-                    ncols,
-                    axis,
-                )
-            }
+        if append {
+            Self::from_iterator(
+                self.iterator(axis).chain(values).cloned(),
+                nrows,
+                ncols,
+                axis,
+            )
+        } else {
+            Self::from_iterator(
+                values.chain(self.iterator(axis)).cloned(),
+                nrows,
+                ncols,
+                axis,
+            )
         }
     }
     /// Stack arrays in sequence vertically
@@ -2176,6 +2102,75 @@ mod tests {
             DenseMatrix::concatenate_2d(&[&a, &b], 1),
             DenseMatrix::from_2d_array(&[&[1, 2, 5, 6], &[3, 4, 7, 8]]).unwrap()
         );
+    }
+
+    #[test]
+    fn test_many_array_concatenation_and_merge() {
+        // The old nested iterator chain overflowed the stack at this input count.
+        const INPUT_COUNT: usize = 65_536;
+
+        let first_row = vec![1];
+        let middle_row = vec![2];
+        let last_row = vec![3];
+        let mut row_views = vec![&middle_row as &dyn ArrayView1<i32>; INPUT_COUNT];
+        row_views[0] = &first_row;
+        row_views[INPUT_COUNT - 1] = &last_row;
+
+        let concatenated_rows = DenseMatrix::concatenate_1d(&row_views, 0);
+        assert_eq!(concatenated_rows.shape(), (INPUT_COUNT, 1));
+        assert_eq!(concatenated_rows.get((0, 0)), &1);
+        assert_eq!(concatenated_rows.get((INPUT_COUNT / 2, 0)), &2);
+        assert_eq!(concatenated_rows.get((INPUT_COUNT - 1, 0)), &3);
+
+        let concatenated_columns = DenseMatrix::concatenate_1d(&row_views, 1);
+        assert_eq!(concatenated_columns.shape(), (1, INPUT_COUNT));
+        assert_eq!(concatenated_columns.get((0, 0)), &1);
+        assert_eq!(concatenated_columns.get((0, INPUT_COUNT / 2)), &2);
+        assert_eq!(concatenated_columns.get((0, INPUT_COUNT - 1)), &3);
+
+        let first_matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        let middle_matrix = DenseMatrix::from_2d_array(&[&[2]]).unwrap();
+        let last_matrix = DenseMatrix::from_2d_array(&[&[3]]).unwrap();
+        let mut matrix_views = vec![&middle_matrix as &dyn ArrayView2<i32>; INPUT_COUNT];
+        matrix_views[0] = &first_matrix;
+        matrix_views[INPUT_COUNT - 1] = &last_matrix;
+
+        let concatenated_matrices = DenseMatrix::concatenate_2d(&matrix_views, 0);
+        assert_eq!(concatenated_matrices.shape(), (INPUT_COUNT, 1));
+        assert_eq!(concatenated_matrices.get((0, 0)), &1);
+        assert_eq!(concatenated_matrices.get((INPUT_COUNT / 2, 0)), &2);
+        assert_eq!(concatenated_matrices.get((INPUT_COUNT - 1, 0)), &3);
+
+        let concatenated_matrix_columns = DenseMatrix::concatenate_2d(&matrix_views, 1);
+        assert_eq!(concatenated_matrix_columns.shape(), (1, INPUT_COUNT));
+        assert_eq!(concatenated_matrix_columns.get((0, 0)), &1);
+        assert_eq!(concatenated_matrix_columns.get((0, INPUT_COUNT / 2)), &2);
+        assert_eq!(concatenated_matrix_columns.get((0, INPUT_COUNT - 1)), &3);
+
+        let base = DenseMatrix::from_2d_array(&[&[9]]).unwrap();
+        let appended = base.merge_1d(&row_views, 0, true);
+        assert_eq!(appended.shape(), (INPUT_COUNT + 1, 1));
+        assert_eq!(appended.get((0, 0)), &9);
+        assert_eq!(appended.get((INPUT_COUNT, 0)), &3);
+
+        let prepended = base.merge_1d(&row_views, 1, false);
+        assert_eq!(prepended.shape(), (1, INPUT_COUNT + 1));
+        assert_eq!(prepended.get((0, 0)), &1);
+        assert_eq!(prepended.get((0, INPUT_COUNT)), &9);
+    }
+
+    #[test]
+    #[should_panic(expected = "For two dimensional array `axis` should be either 0 or 1")]
+    fn test_concatenate_2d_rejects_invalid_axis() {
+        let matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        DenseMatrix::concatenate_2d(&[&matrix], 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "For two dimensional array `axis` should be either 0 or 1")]
+    fn test_merge_1d_rejects_invalid_axis() {
+        let matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        matrix.merge_1d(&[&vec![2]], 2, true);
     }
 
     #[test]
