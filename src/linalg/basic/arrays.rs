@@ -2106,20 +2106,71 @@ mod tests {
 
     #[test]
     fn test_many_array_concatenation_and_merge() {
+        // The old nested iterator chain overflowed the stack at this input count.
         const INPUT_COUNT: usize = 65_536;
 
-        let row = vec![1];
-        let row_views = vec![&row as &dyn ArrayView1<i32>; INPUT_COUNT];
+        let first_row = vec![1];
+        let middle_row = vec![2];
+        let last_row = vec![3];
+        let mut row_views = vec![&middle_row as &dyn ArrayView1<i32>; INPUT_COUNT];
+        row_views[0] = &first_row;
+        row_views[INPUT_COUNT - 1] = &last_row;
+
         let concatenated_rows = DenseMatrix::concatenate_1d(&row_views, 0);
         assert_eq!(concatenated_rows.shape(), (INPUT_COUNT, 1));
+        assert_eq!(concatenated_rows.get((0, 0)), &1);
+        assert_eq!(concatenated_rows.get((INPUT_COUNT / 2, 0)), &2);
+        assert_eq!(concatenated_rows.get((INPUT_COUNT - 1, 0)), &3);
 
-        let matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
-        let matrix_views = vec![&matrix as &dyn ArrayView2<i32>; INPUT_COUNT];
+        let concatenated_columns = DenseMatrix::concatenate_1d(&row_views, 1);
+        assert_eq!(concatenated_columns.shape(), (1, INPUT_COUNT));
+        assert_eq!(concatenated_columns.get((0, 0)), &1);
+        assert_eq!(concatenated_columns.get((0, INPUT_COUNT / 2)), &2);
+        assert_eq!(concatenated_columns.get((0, INPUT_COUNT - 1)), &3);
+
+        let first_matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        let middle_matrix = DenseMatrix::from_2d_array(&[&[2]]).unwrap();
+        let last_matrix = DenseMatrix::from_2d_array(&[&[3]]).unwrap();
+        let mut matrix_views = vec![&middle_matrix as &dyn ArrayView2<i32>; INPUT_COUNT];
+        matrix_views[0] = &first_matrix;
+        matrix_views[INPUT_COUNT - 1] = &last_matrix;
+
         let concatenated_matrices = DenseMatrix::concatenate_2d(&matrix_views, 0);
         assert_eq!(concatenated_matrices.shape(), (INPUT_COUNT, 1));
+        assert_eq!(concatenated_matrices.get((0, 0)), &1);
+        assert_eq!(concatenated_matrices.get((INPUT_COUNT / 2, 0)), &2);
+        assert_eq!(concatenated_matrices.get((INPUT_COUNT - 1, 0)), &3);
 
-        let merged = matrix.merge_1d(&row_views, 0, true);
-        assert_eq!(merged.shape(), (INPUT_COUNT + 1, 1));
+        let concatenated_matrix_columns = DenseMatrix::concatenate_2d(&matrix_views, 1);
+        assert_eq!(concatenated_matrix_columns.shape(), (1, INPUT_COUNT));
+        assert_eq!(concatenated_matrix_columns.get((0, 0)), &1);
+        assert_eq!(concatenated_matrix_columns.get((0, INPUT_COUNT / 2)), &2);
+        assert_eq!(concatenated_matrix_columns.get((0, INPUT_COUNT - 1)), &3);
+
+        let base = DenseMatrix::from_2d_array(&[&[9]]).unwrap();
+        let appended = base.merge_1d(&row_views, 0, true);
+        assert_eq!(appended.shape(), (INPUT_COUNT + 1, 1));
+        assert_eq!(appended.get((0, 0)), &9);
+        assert_eq!(appended.get((INPUT_COUNT, 0)), &3);
+
+        let prepended = base.merge_1d(&row_views, 1, false);
+        assert_eq!(prepended.shape(), (1, INPUT_COUNT + 1));
+        assert_eq!(prepended.get((0, 0)), &1);
+        assert_eq!(prepended.get((0, INPUT_COUNT)), &9);
+    }
+
+    #[test]
+    #[should_panic(expected = "For two dimensional array `axis` should be either 0 or 1")]
+    fn test_concatenate_2d_rejects_invalid_axis() {
+        let matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        DenseMatrix::concatenate_2d(&[&matrix], 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "For two dimensional array `axis` should be either 0 or 1")]
+    fn test_merge_1d_rejects_invalid_axis() {
+        let matrix = DenseMatrix::from_2d_array(&[&[1]]).unwrap();
+        matrix.merge_1d(&[&vec![2]], 2, true);
     }
 
     #[test]
