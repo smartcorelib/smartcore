@@ -6,13 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- Normalised Lasso and ElasticNet now reject columns whose standard deviation
-  is at most machine epsilon times the absolute column mean. This replaces
-  the absolute threshold so that small units are accepted and variation due
-  only to rounding can still be rejected in eager and lazy mode (#655).
-
-## [0.10.0] - 2026-12-24
+## [0.10.0] - 2026-12-28
 
 ### Added
 - `HuberRegressor::fit_with_weights` accepts a weight for each training sample (#585).
@@ -22,12 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `linear`, `naive_bayes`: `Default` for `LogisticRegressionSearchParameters`, `BernoulliNBParameters` and `BernoulliNBSearchParameters` needs only `T: Number`, which is the bound of the struct. The change is additive, because more target types get `Default`. It also keeps `Deserialize` for every `T: Number`: a struct-level `serde(default)` makes `Deserialize` need `Self: Default`, and these three structs had a `Default` with more bounds than the struct.
 - Naive Bayes models show a short summary with `Display`, including when the model is unfitted (#562).
-- The optional `lazymatrix` dependency now uses version 0.15 (#618).
+- The optional `lazymatrix` dependency now requires version 0.16.2 or a later 0.16 patch (#665).
+- Array concatenation and merging use flat iterators to avoid stack overflow with many views (#666).
 - `linalg`: `LU::pivot` returns a square row permutation matrix with one row for each row of the decomposed matrix. Before this change, a tall input gave a truncated matrix and a wide input made `lu` panic. LU solve rejects rectangular coefficient matrices, and the LU decomposition of a wide matrix returns `Ok` where it panicked before. `LU::L` returns an `m x k` matrix and `LU::U` a `k x n` matrix, with `k` the smaller of the row and column count, so `L * U` can be formed and equals `P * A` for a rectangular input. Before this change, both returned the shape of the input.
 - `linalg`: `LU::inverse`, `LU::solve`, `QR::solve`, `SVD::solve`, `SVDDecomposable::svd_mut`, and `EVDDecomposable::evd_mut` return `Err(Failed)` instead of panicking on non-square matrices, mismatched row dimensions, singular matrices, or non-convergence.
 - `cluster`: `AgglomerativeClustering::fit` builds the minimum spanning tree with Prim's algorithm. Before this change, it stored the distance between every pair of samples, so the memory use increased with the square of the number of samples. Now it increases linearly. Labels can change only when some distances are equal. More than one result is valid in that case, and `fit` now gives the same groups as scikit-learn. `fit` returns an error for a `NaN` distance and for `n_clusters = 0`, which could cause a panic before (#660).
 
 ### Fixed
+- Normalised Lasso and ElasticNet now reject columns whose standard deviation
+  is at most machine epsilon times the absolute column mean. This replaces
+  the absolute threshold so that small units are accepted and variation due
+  only to rounding can still be rejected in eager and lazy mode (#655).
 - `linear`: `LinearRegression` with the default SVD solver can now retain independent features measured in very different units (#658). Previously, a small column could fall below the relative rank cutoff and change predictions. Weighted and unweighted fits use the original solve for dependent or nearly dependent scaled columns. If conversion back to the original units produces a non-finite coefficient, the scaled fit returns an error.
 - `linalg`: `ArrayView1::mean_by` converts each value to `f64` before it sums. Before this change, it summed in the input type, so integer inputs could overflow: for `u8` targets `[200, 210, 220, 230]`, the mean was 23 instead of 215 in release builds, and debug builds panicked. This affects `RidgeRegression` and `ElasticNet` fits with integer targets. For `f32` inputs, the mean can change by more than the last bits: for `[16777216, 1, -16777216]`, it was 0 and is now 1/3. Integers above 2^53 lose precision in the conversion (#640).
 - `linear`: `ElasticNetSearchParameters` reads the `l1_ratio` of each parameter set from `l1_ratio`. Before this change, it read the value from `alpha`, so the default grid gave `l1_ratio = 1.0` (Lasso) instead of `0.5`. A grid with more `l1_ratio` values than `alpha` values panicked (#642).

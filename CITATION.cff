@@ -5,7 +5,7 @@ title: "smartcore: Machine Learning in Rust"
 abstract: "smartcore is a comprehensive machine learning and numerical computing library for Rust, offering supervised and unsupervised algorithms, model evaluation tools, and linear algebra abstractions, with optional ndarray integration."
 repository-code: "https://github.com/smartcorelib/smartcore"
 url: "https://github.com/smartcorelib"
-license: "MIT"
+license: "Apache-2.0"
 keywords:
   - Rust
   - machine learning
@@ -16,13 +16,13 @@ keywords:
   - clustering
   - SVM
   - Random Forest
-  - XGBoost [web:5]
+  - XGBoost
 authors:
   - name: "smartcore Developers"
   - name: "Lorenzo (contributor)"
   - name: "Community contributors"
-version: "0.4.2" [attached_file:1]
-date-released: "2025-09-14"
+version: "0.10.0"
+date-released: "2026-12-28"
 preferred-citation:
   type: software
   title: "smartcore: Machine Learning in Rust"
@@ -30,7 +30,7 @@ preferred-citation:
     - name: "smartcore Developers"
   url: "https://github.com/smartcorelib"
   repository-code: "https://github.com/smartcorelib/smartcore"
-  license: "MIT"
+  license: "Apache-2.0"
 references:
   - type: manual
     title: "smartcore Documentation"
