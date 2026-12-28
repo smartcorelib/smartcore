@@ -38,7 +38,8 @@ use serde::{Deserialize, Serialize};
 use typetag;
 
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array1, ArrayView1};
+use crate::linalg::basic::arrays::ArrayView1;
+use crate::metrics::distance::euclidian::Euclidian;
 
 /// Defines a kernel function.
 /// This is a object-safe trait.
@@ -323,8 +324,7 @@ impl Kernel for Kernels {
                 let gamma = gamma.ok_or_else(|| {
                     Failed::because(FailedError::ParametersError, "gamma not set")
                 })?;
-                let v_diff = x_i.sub(x_j);
-                Ok((-gamma * v_diff.mul(&v_diff).sum()).exp())
+                Ok((-gamma * Euclidian::squared_distance(x_i, x_j)).exp())
             }
             Kernels::Polynomial {
                 degree,
@@ -371,7 +371,7 @@ mod tests {
             .apply(&v1, &v2)
             .unwrap()
             .abs();
-        assert!((0.2265f64 - result) < 1e-4);
+        assert!((0.2265f64 - result).abs() < 1e-4);
     }
 
     #[cfg_attr(
@@ -401,7 +401,7 @@ mod tests {
             .unwrap()
             .abs();
 
-        assert!((0.2265f64 - result) < 1e-4);
+        assert!((0.2265f64 - result).abs() < 1e-4);
     }
 
     #[cfg_attr(
