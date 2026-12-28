@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `preprocessing`: `OneHotEncoder::transform` returns an error for a value that is not a valid category, for example `1.7`, `-1` or `NaN`. Before this change, it converted these values to `u16` first, so `1.7` was encoded as category `1`, and `-1` and `NaN` as category `0`. `fit` already rejects these values.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
