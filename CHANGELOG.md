@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the point of a tree that has one point. Before this change, they returned no points. With the default search algorithm and one training sample, `KNNClassifier::predict` returned an error, `KNNRegressor::predict` returned `NaN`, and `DBSCAN` with `min_samples = 1` labelled the sample as noise.
+- `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the point of a tree that has one point. Before this change, they returned no points. With the default search algorithm and one training sample, `KNNClassifier::predict` returned an error, `KNNRegressor::predict` returned `NaN`, and `DBSCAN` with `min_samples = 1` labelled the sample as noise. Models saved by earlier versions do not need a refit.
 
 ## [0.10.0] - 2026-12-28
 
