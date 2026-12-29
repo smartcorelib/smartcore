@@ -132,6 +132,12 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             empty_heap = false;
         }
 
+        // The loop below reports points only from child nodes, and the root of a
+        // tree with one point has none.
+        if self.root.children.is_empty() {
+            zero_set.push((d, &self.root));
+        }
+
         while !current_cover_set.is_empty() {
             let mut next_cover_set: Vec<(f64, &Node)> = Vec::new();
             for par in current_cover_set {
@@ -204,6 +210,11 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         let e = self.get_data_value(self.root.idx);
         let mut d = self.distance.distance(e, p);
         current_cover_set.push((d, &self.root));
+
+        // See `find`: the root of a tree with one point has no children.
+        if self.root.children.is_empty() && d <= radius {
+            zero_set.push((d, &self.root));
+        }
 
         while !current_cover_set.is_empty() {
             let mut next_cover_set: Vec<(f64, &Node)> = Vec::new();
@@ -490,6 +501,32 @@ mod tests {
         knn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let knn: Vec<i32> = knn.iter().map(|v| *v.2).collect();
         assert_eq!(vec!(3, 4, 5, 6, 7), knn);
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_single_point() {
+        let tree = CoverTree::new(vec![4], SimpleDistance {}).unwrap();
+
+        assert_eq!(vec![(0, 1.0, &4)], tree.find(&5, 1).unwrap());
+        assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
+        assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn cover_tree_single_point_saved_by_0_10_0() {
+        let json = r#"{"base":1.3,"inv_log_base":3.8114946867084014,"distance":{},"root":{"idx":0,"max_dist":0.0,"parent_dist":0.0,"children":[],"_scale":100},"data":[4],"identical_excluded":false}"#;
+        let tree: CoverTree<i32, SimpleDistance> = serde_json::from_str(json).unwrap();
+
+        assert_eq!(vec![(0, 1.0, &4)], tree.find(&5, 1).unwrap());
+        assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
+        assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
     }
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
