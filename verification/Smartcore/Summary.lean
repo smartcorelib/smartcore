@@ -145,7 +145,9 @@ theorem gram_inverse_one (hm : m ≠ 0) :
     Fintype.card_fin, nsmul_eq_mul, smul_eq_mul, mul_inv]
   field_simp
 
-/-- With one predictor, the F-statistic is the square of the t-statistic. -/
+/-- With one predictor, the F-statistic is the square of the t-statistic.
+The condition `m ≠ 0` is sufficient for the algebra, because a division by zero gives 0 in Lean.
+The two statistics are defined only if `m > 2`, `0 < sxx x` and `0 < sigma2 x y β b₀`. -/
 theorem fStatistic_eq_tStatistic_sq (hm : m ≠ 0) :
     fStatistic x y β b₀ = tStatistic x y β b₀ 0 ^ 2 := by
   have variance : 0 ≤ sigma2 x y β b₀ :=
