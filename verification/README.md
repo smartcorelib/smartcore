@@ -22,12 +22,35 @@ checks transitive axiom dependencies of public `Smartcore` theorems with
 are permitted. To inspect a theorem, use `#print axioms Smartcore.get_safe`
 in a Lean file that imports `Smartcore`.
 
-CI checks whole-file hashes. If a file changes, compare the new Rust code
+CI reports whole-file hash changes as warnings and still runs Lean.
+If a file changes, compare the new Rust code
 with the model, adjust the proof if needed, then update the affected hash
 and record the reviewed revision. A hash mismatch signals a review, even
 for unrelated edits. A match alone does not prove semantic equivalence.
 Keep these checks separate from normal Rust builds. `cargo package --list`
 must contain no `verification/` files.
+
+## Optional Rust check
+
+Use Kani 0.69.0 locally or select the manual verification workflow once
+it is on the default branch. Neither proof job needs to be a required
+branch check. From the repository root:
+
+```sh
+cd verification/kani
+cargo test
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
+cargo kani --harness rectangular_get
+```
+
+The separate crate calls the production `DenseMatrix::new` and `get`.
+Kani selects a symbolic layout and any valid coordinate in a fixed 2 by 3
+matrix of six distinct bytes. The expected values use a nested array,
+independent of the storage offset formula. The ordinary test enumerates
+the same 12 cases. This check can detect an incorrect stride even after
+a hash update. It does not prove arbitrary Rust shapes, connect the Rust
+and Lean semantics, or check floating-point Gram products.
 
 ## Verification order
 
