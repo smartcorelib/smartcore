@@ -5,6 +5,7 @@ on:
       - 'verification/**'
       - '.github/workflows/verification.yml'
       - 'Cargo.toml'
+      - 'src/numbers/**'
       - 'src/linalg/basic/arrays.rs'
       - 'src/linalg/basic/matrix.rs'
       - 'src/linear/lasso_optimizer.rs'
