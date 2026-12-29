@@ -5,6 +5,7 @@ public import Smartcore.Arrays
 public import Smartcore.Indexing
 public import Smartcore.Matmul
 public import Smartcore.Gram
+public import Smartcore.Summary
 
 -- Audit all public Smartcore theorems, including transitive dependencies.
 open Lean in
