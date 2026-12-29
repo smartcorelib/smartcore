@@ -88,6 +88,7 @@
 //! * the t-statistic, \\(t_j = \hat{\beta}_j / se(\hat{\beta}_j)\\), for the test that the coefficient is zero when the other features are in the model;
 //! * \\(R^2 = 1 - RSS / TSS\\), with \\(TSS = \sum_{i=1}^N (y_i - \bar{y})^2\\), and the adjusted \\(R^2 = 1 - (1 - R^2)\frac{N - 1}{N - p - 1}\\);
 //! * the F-statistic, \\(F = \frac{(TSS - RSS) / p}{RSS / (N - p - 1)}\\), for the test that all the coefficients (not the intercept) are zero.
+//!   The summary calculates \\(TSS - RSS\\) as the sum of squares of the centered fitted values, because the difference loses small effects.
 //!
 //! `smartcore` does not compute \\(A^TA\\), because this product squares the condition number. It centers each feature and scales it
 //! to length 1. The result is a matrix \\(Z\\) with the SVD \\(Z = USV^T\\), thus \\((Z^TZ)^{-1} = VS^{-2}V^T\\).
@@ -749,8 +750,9 @@ impl<
 
         let r2 = 1.0 - rss / tss;
         let adjusted_r2 = 1.0 - (1.0 - r2) * (n_samples - 1) as f64 / degrees_of_freedom as f64;
-        // For a least squares fit RSS <= TSS, but a rounding error can make the difference negative
-        let f_statistic = (tss - rss).max(0.0) / (n_features as f64 * sigma2);
+        // TSS - RSS loses the explained sum of squares when it is very small compared to TSS
+        let explained = design.centered_fit_length(&beta[..n_features]).powi(2);
+        let f_statistic = explained / (n_features as f64 * sigma2);
 
         let convert = |v: f64| TX::from_f64(v).ok_or_else(conversion_error);
         // The intercept is the last parameter
@@ -932,6 +934,18 @@ impl CenteredDesign {
     fn projection_length(&self, v: &Vec<f64>) -> f64 {
         let on_intercept = v.sum() / (v.len() as f64).sqrt();
         v.xa(false, &self.svd.U).norm2().hypot(on_intercept)
+    }
+
+    /// Returns the length of the centered fitted values \\(X_c\beta\\), where \\(X_c\\) contains the
+    /// centered features. Its square is the explained sum of squares.
+    fn centered_fit_length(&self, coefficients: &[f64]) -> f64 {
+        // X_c = U S V^T D, where D contains the scales, and U does not change the length
+        let scaled: Vec<f64> = coefficients
+            .iter()
+            .zip(&self.scales)
+            .map(|(coefficient, scale)| coefficient * scale)
+            .collect();
+        scaled.xa(false, &self.svd.V).mul(&self.svd.s).norm2()
     }
 
     /// Returns the square root of each diagonal element of \\((A^TA)^{-1}\\), where \\(A = [X, 1]\\).
@@ -2103,6 +2117,31 @@ mod tests {
             lr.summary(&x, &shifted_y).unwrap_err().error(),
             FailedError::SolutionFailed
         );
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn summary_f_statistic_with_weak_signal() {
+        // TSS = 6 + 2 * d^2 and RSS = 6 have the same f64 value, so TSS - RSS gives 0
+        let d = 1e-9;
+        let x = DenseMatrix::from_2d_array(&[&[-1.0], &[0.0], &[1.0]]).unwrap();
+        let y: Vec<f64> = vec![1.0 - d, -2.0, 1.0 + d];
+        for solver in [
+            LinearRegressionSolverName::QR,
+            LinearRegressionSolverName::SVD,
+        ] {
+            let parameters = LinearRegressionParameters::default().with_solver(solver);
+            let summary = LinearRegression::fit(&x, &y, parameters)
+                .and_then(|lr| lr.summary(&x, &y))
+                .unwrap();
+            // With one feature, F is the square of the t-statistic of the coefficient
+            let t = summary.t_statistics()[0];
+            assert_rel_eq(summary.f_statistic(), t * t, 1e-12, "F and t^2");
+            assert_rel_eq(summary.f_statistic(), d * d / 3.0, 1e-6, "F-statistic");
+        }
     }
 
     #[cfg_attr(
