@@ -39,6 +39,16 @@ by another path, including deserialisation, needs the same invariant.
 The 32-bit and 64-bit results use natural-number bounds. Empty matrices
 have no valid coordinate.
 
+`Smartcore/Matmul.lean` models `Array2::ab` and its `matmul` path in
+`src/linalg/basic/arrays.rs`. For compatible shapes, `indices_valid`
+checks both reads and the output coordinate. `ab_correct` proves the
+shape and the ordered dot product in each cell. This includes empty inner
+dimensions and all four transpose cases. The proof assumes that the
+output size fits in `usize` and allocation succeeds. Compatible inputs
+alone do not guarantee this: `(usize::MAX x 0) * (0 x 2)` has an
+unrepresentable output size. The model assumes total scalar operations
+and makes no claim about rounding errors or machine-level bit patterns.
+
 ## Extraction assessment
 
 Start a separate extraction experiment with the constructor and index
