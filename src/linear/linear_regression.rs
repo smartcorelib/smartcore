@@ -632,15 +632,15 @@ impl<
     /// Computes the standard errors, the t-statistics, \\(R^2\\), the adjusted \\(R^2\\)
     /// and the F-statistic of the fitted model.
     /// See the [module documentation](index.html#statistical-inference) for the formulas.
-    /// * `x` - the _NxM_ matrix that was used to fit the model.
-    /// * `y` - the target values that were used to fit the model.
+    /// * `x` - the _NxM_ matrix that you used to fit the model.
+    /// * `y` - the target values that you used to fit the model.
     ///
     /// The statistics are valid only for the data of an unweighted fit, not for a model from
     /// [`LinearRegression::fit_with_weights`]. The model does not keep the training data, so the
     /// method only checks that the model is the least squares solution for `x` and `y`.
     ///
     /// The method returns an error when:
-    /// * the model is not fitted, or it has no feature or more than one target;
+    /// * the model has no coefficients, no feature, or more than one target;
     /// * the shapes of `x` and `y` do not agree with the model;
     /// * _N_ is not larger than _M + 1_, thus no degrees of freedom remain for the error variance;
     /// * `x` or `y` has a value that is not finite, or a sum of squares overflows;
@@ -705,7 +705,7 @@ impl<
         }
         let degrees_of_freedom = n_samples - n_features - 1;
 
-        // The statistics are computed in f64, so f32 data and integer targets do not lose precision
+        // The calculations use f64, so f32 data and integer targets do not lose precision
         let beta = coefficients
             .iterator(0)
             .chain(intercept.iterator(0))
@@ -861,7 +861,7 @@ fn residuals<TX: RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>(
     Ok(residuals)
 }
 
-/// SVD of the features. Each column is centered and has length 1.
+/// SVD of the features. Each column has mean 0 and length 1.
 /// The scales make the rank check independent of the units of the features.
 struct CenteredDesign {
     svd: SVD<f64, DenseMatrix<f64>>,
@@ -1651,7 +1651,7 @@ mod tests {
                     &format!("{solver:?} t(B{})", j + 1),
                 );
             }
-            // Adjusted R^2 is derived from the certified R^2 with n = 16 and p = 6
+            // The adjusted R^2 comes from the certified R^2 with n = 16 and p = 6
             let r2 = 0.995479004577296;
             for (computed, certified, name) in [
                 (
