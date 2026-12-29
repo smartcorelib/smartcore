@@ -6,8 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-29
+
 ### Added
 - `linear`: `LinearRegression::summary` returns the standard errors and the t-statistics of the coefficients and of the intercept. It also returns the residual standard error, R², the adjusted R² and the F-statistic. It supports unweighted fits with one target. The change is additive (#106).
+
 ### Fixed
 - `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the point of a tree that has one point. Before this change, they returned no points. With the default search algorithm and one training sample, `KNNClassifier::predict` returned an error, `KNNRegressor::predict` returned `NaN`, and `DBSCAN` with `min_samples = 1` labelled the sample as noise. Models saved by earlier versions do not need a refit.
 - `preprocessing`: `OneHotEncoder::transform` returns an error for a value that is not a valid category, for example `1.7`, `-1` or `NaN`. Before this change, it converted these values to `u16` first, so `1.7` was encoded as category `1`, and `-1` and `NaN` as category `0`. `fit` already rejects these values.
