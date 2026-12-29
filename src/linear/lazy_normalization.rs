@@ -2,8 +2,8 @@
 //!
 //! See <https://web.stanford.edu/~boyd/papers/l1_ls.html>.
 
-use std::convert::Infallible;
-use std::marker::PhantomData;
+use core::convert::Infallible;
+use core::marker::PhantomData;
 
 use lazymatrix::{
     ColumnNormalizationParams, DotSlice, ElemDivAssign, LazyMatrix, MatTransposeVecInto,

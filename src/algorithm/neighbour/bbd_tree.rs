@@ -1,4 +1,4 @@
-use std::fmt::Debug;
+use core::fmt::Debug;
 
 use crate::linalg::basic::arrays::Array2;
 use crate::metrics::distance::euclidian::*;
@@ -223,15 +223,22 @@ impl BBDTree {
         let mut max_radius = -1f64;
         let mut split_index = 0;
         for i in 0..d {
-            node.center[i] = (lower_bound[i] + upper_bound[i]) / 2f64;
-            node.radius[i] = (upper_bound[i] - lower_bound[i]) / 2f64;
+            let (lower, upper) = (lower_bound[i], upper_bound[i]);
+            let middle = lower.midpoint(upper);
+            // No value lies between two adjacent ones, so the upper one must separate them.
+            (node.center[i], node.radius[i]) = if lower < middle && middle < upper {
+                (middle, (upper - lower) / 2f64)
+            } else {
+                (upper, upper - lower)
+            };
             if node.radius[i] > max_radius {
                 max_radius = node.radius[i];
                 split_index = i;
             }
         }
 
-        if max_radius < 1E-10 {
+        // All rows are equal.
+        if max_radius <= 0f64 {
             node.lower = Option::None;
             node.upper = Option::None;
             for i in 0..d {
@@ -315,6 +322,61 @@ impl BBDTree {
 mod tests {
     use super::*;
     use crate::linalg::basic::matrix::DenseMatrix;
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn two_distinct_rows_get_two_leaves() {
+        for [a, b, center] in [
+            // The midpoint rounds to the lower value, then to the upper one.
+            [1e7, 10000000.000000002, 10000000.000000002],
+            [10000000.000000002, 10000000.000000004, 10000000.000000004],
+            // The sum overflows, then the difference.
+            [1e308, 1.1e308, 1.05e308],
+            [-f64::MAX, f64::MAX, 0.0],
+            // Half of the difference rounds to zero.
+            [0.0, 5e-324, 5e-324],
+        ] {
+            let tree = BBDTree::new(&DenseMatrix::from_2d_array(&[&[a], &[b]]).unwrap());
+
+            let root = &tree.nodes[tree.root];
+            assert_eq!(root.center, [center]);
+            // `prune` needs both rows inside the box.
+            assert!(center - root.radius[0] <= a && b <= center + root.radius[0]);
+            let leaves = [root.lower, root.upper].map(|i| &tree.nodes[i.unwrap()]);
+            assert_eq!(leaves.map(|leaf| leaf.count), [1, 1]);
+            assert_eq!(leaves.map(|leaf| leaf.sum[0]), [a, b]);
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn only_equal_rows_share_a_leaf() {
+        use itertools::Itertools;
+        use proptest::prelude::*;
+        use proptest::{array::uniform4, collection::vec, num::f64::ANY};
+
+        // Four values from the whole range of `f64` and their next neighbours, so that many rows
+        // are equal or adjacent.
+        proptest!(|(values in uniform4(ANY), picks in vec(vec((0..4usize, 0..3u64), 2), 1..40))| {
+            let value = |&(i, step): &(usize, u64)| f64::from_bits(values[i].to_bits().wrapping_add(step));
+            let rows: Vec<Vec<f64>> = picks.iter().map(|row| row.iter().map(value).collect()).collect();
+            let tree = BBDTree::new(&DenseMatrix::from_2d_vec(&rows).unwrap());
+
+            for node in &tree.nodes {
+                let own = || tree.index[node.index..node.index + node.count].iter().map(|&i| &rows[i]);
+                if let (Some(lower), Some(upper)) = (node.lower, node.upper) {
+                    let [lower, upper] = [lower, upper].map(|i| tree.nodes[i].count);
+                    prop_assert!(lower > 0 && upper > 0);
+                    prop_assert_eq!(lower + upper, node.count);
+                } else {
+                    prop_assert!(own().all_equal() || own().flatten().any(|v| v.is_nan()));
+                }
+            }
+        });
+    }
 
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),

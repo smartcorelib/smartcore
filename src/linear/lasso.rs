@@ -22,8 +22,8 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -566,24 +566,25 @@ impl<TX: FloatNumber + RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>> Las
     }
 
     fn normalization_stats_with_center(x: &X, center: bool) -> Result<(Vec<TX>, Vec<TX>), Failed> {
-        let col_mean: Vec<TX> = if center {
-            x.mean_by(0)
-                .iter()
-                .map(|&v| TX::from_f64(v).unwrap())
-                .collect()
-        } else {
-            vec![TX::zero(); x.shape().1]
-        };
+        // Check variation against the actual mean even when centring is disabled.
+        let mut col_mean: Vec<TX> = x
+            .mean_by(0)
+            .into_iter()
+            .map(|v| TX::from_f64(v).unwrap())
+            .collect();
         let col_std: Vec<TX> = x
             .std_dev(0)
             .iter()
             .map(|&std| TX::from_f64(std).unwrap())
             .collect();
 
-        for (i, col_std_i) in col_std.iter().enumerate() {
-            if (*col_std_i - TX::zero()).abs() < TX::epsilon() {
+        for (i, (&std, mean)) in col_std.iter().zip(&col_mean).enumerate() {
+            if std <= TX::epsilon() * mean.abs() {
                 return Err(Failed::fit(&format!("Cannot rescale constant column {i}")));
             }
+        }
+        if !center {
+            col_mean.fill(TX::zero());
         }
 
         Ok((col_mean, col_std))
@@ -733,10 +734,9 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn normalization_rejects_constant_and_near_constant_columns() {
-        for step in [0.0, f64::EPSILON / 16.0] {
-            let x = DenseMatrix::from_2d_array(&[&[0.0, 1.0], &[step, 2.0], &[2.0 * step, 4.0]])
-                .unwrap();
+    fn normalization_rejects_constant_columns() {
+        for c in [0.0, 0.1] {
+            let x = DenseMatrix::from_2d_array(&[&[c, 1.0], &[c, 2.0], &[c, 4.0]]).unwrap();
             let error = Lasso::fit(&x, &vec![1., 2., 3.], LassoParameters::default()).unwrap_err();
             assert!(
                 error

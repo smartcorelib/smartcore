@@ -52,9 +52,9 @@
 //!
 //! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
 //! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use std::cmp::Ordering;
-use std::fmt::Debug;
-use std::marker::PhantomData;
+use core::cmp::Ordering;
+use core::fmt::Debug;
+use core::marker::PhantomData;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -93,13 +93,12 @@ pub struct LogisticRegressionParameters<T: Number + FloatNumber> {
 
 /// Logistic Regression grid search parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct LogisticRegressionSearchParameters<T: Number> {
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Solver to use for estimation of regression coefficients.
     pub solver: Vec<LogisticRegressionSolverName>,
-    #[cfg_attr(feature = "serde", serde(default))]
     /// Regularization parameter.
     pub alpha: Vec<T>,
 }
@@ -154,13 +153,14 @@ impl<T: Number + FloatNumber> Iterator for LogisticRegressionSearchParametersIte
     }
 }
 
-impl<T: Number + FloatNumber> Default for LogisticRegressionSearchParameters<T> {
+impl<T: Number> Default for LogisticRegressionSearchParameters<T> {
     fn default() -> Self {
-        let default_params = LogisticRegressionParameters::default();
-
+        // `LogisticRegressionParameters::default()` needs `T: FloatNumber`, which this bound
+        // deliberately does not require, so its `alpha = T::zero()` is repeated here instead
+        // of being read from it.
         LogisticRegressionSearchParameters {
-            solver: vec![default_params.solver],
-            alpha: vec![default_params.alpha],
+            solver: vec![LogisticRegressionSolverName::default()],
+            alpha: vec![T::zero()],
         }
     }
 }

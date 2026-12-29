@@ -26,7 +26,7 @@ use crate::dataset::deserialize_data;
 #[must_use]
 pub fn load_dataset() -> Dataset<f32, u32> {
     let (x, y, num_samples, num_features) =
-        match deserialize_data(std::include_bytes!("diabetes.xy")) {
+        match deserialize_data(core::include_bytes!("diabetes.xy")) {
             Err(why) => panic!("Can't deserialize diabetes.xy. {why}"),
             Ok((x, y, num_samples, num_features)) => (
                 x,

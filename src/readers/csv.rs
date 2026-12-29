@@ -78,7 +78,7 @@ pub fn matrix_from_csv_source<T, RowVector, Matrix>(
     definition: CSVDefinition<'_>,
 ) -> Result<Matrix, ReadingError>
 where
-    T: Number + RealNumber + std::str::FromStr,
+    T: Number + RealNumber + core::str::FromStr,
     RowVector: Array1<T>,
     Matrix: Array2<T>,
 {
@@ -103,7 +103,7 @@ where
 
 /// Given a string containing the contents of a csv file, extract its value
 /// into row-vectors.
-fn extract_row_vectors_from_csv_text<'a, T: Number + RealNumber + std::str::FromStr>(
+fn extract_row_vectors_from_csv_text<'a, T: Number + RealNumber + core::str::FromStr>(
     csv_text: &'a str,
     definition: &'a CSVDefinition<'_>,
     row_format: CSVRowFormat<'_>,
@@ -134,7 +134,7 @@ fn extract_vector_from_csv_line<T, RowVector>(
     row_format: &CSVRowFormat<'_>,
 ) -> Result<RowVector, ReadingError>
 where
-    T: Number + RealNumber + std::str::FromStr,
+    T: Number + RealNumber + core::str::FromStr,
     RowVector: Array1<T>,
 {
     validate_csv_row(line, row_format)?;
@@ -148,7 +148,7 @@ fn extract_fields_from_csv_row<T>(
     row_format: &CSVRowFormat<'_>,
 ) -> Result<Vec<T>, ReadingError>
 where
-    T: Number + RealNumber + std::str::FromStr,
+    T: Number + RealNumber + core::str::FromStr,
 {
     row.split(row_format.field_seperator)
         .enumerate()
@@ -194,7 +194,7 @@ fn enrich_reading_error<T>(
 /// Extract the value from a single csv field.
 fn extract_value_from_csv_field<T>(value_string: &str) -> Result<T, ReadingError>
 where
-    T: Number + RealNumber + std::str::FromStr,
+    T: Number + RealNumber + core::str::FromStr,
 {
     // By default, `FromStr::Err` does not implement `Debug`.
     // Restricting it in the library leads to many breaking
