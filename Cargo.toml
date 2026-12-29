@@ -18,6 +18,7 @@ exclude = [
     "smartcore.iml",
     "smartcore.svg",
     "tests/",
+    "verification/",
     "AGENTS.md",
     "deny.toml"
 ]

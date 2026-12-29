@@ -1,0 +1,56 @@
+# Smartcore verification
+
+These Lean models describe the Rust sources at `v0.10.1` (`4b8ef33`).
+The branch at `40ac3e0` has identical Rust sources. See issue #679.
+The proofs apply to the handwritten models. The correspondence to Rust
+requires human review. No extractor, compiler or machine code is verified.
+
+## Check the proofs
+
+Install [Elan](https://github.com/leanprover/elan). From the repository root:
+
+```sh
+shasum -a 256 -c verification/sources.sha256
+cd verification
+lake build
+```
+
+Lake uses the pinned Lean toolchain and dependency manifest. The root
+`Smartcore.lean` imports each proof module. Warnings are errors. The root
+checks transitive axiom dependencies of public `Smartcore` theorems with
+`Lean.collectAxioms`. Only `propext`, `Classical.choice` and `Quot.sound`
+are permitted. To inspect a theorem, use `#print axioms Smartcore.get_safe`
+in a Lean file that imports `Smartcore`.
+
+CI checks whole-file hashes. If a file changes, compare the new Rust code
+with the model, adjust the proof if needed, then update the affected hash
+and record the reviewed revision. A hash mismatch signals a review, even
+for unrelated edits. A match alone does not prove semantic equivalence.
+Keep these checks separate from normal Rust builds. `cargo package --list`
+must contain no `verification/` files.
+
+## Scope
+
+`Smartcore/Indexing.lean` models `DenseMatrix::new` and `get` in
+`src/linalg/basic/matrix.rs`. For valid coordinates, `get_safe` bounds
+the intermediate product and final sum for either layout. The proof
+assumes the checked dimensions match the backing length. A matrix built
+by another path, including deserialisation, needs the same invariant.
+The 32-bit and 64-bit results use natural-number bounds. Empty matrices
+have no valid coordinate.
+
+## Extraction assessment
+
+Start a separate extraction experiment with the constructor and index
+calculation. Check how the extractor handles `checked_mul`, `Vec` access,
+closures and formatted errors. Inspect all opaque definitions before
+using a translated function. `Array2` also needs generic arithmetic,
+dynamic dispatch on `&dyn ArrayView2<T>`, nested loops and mutable writes.
+Do not change production code to make extraction easier.
+
+The [Aeneas revision reviewed](https://github.com/AeneasVerif/aeneas/tree/f06cd91e15348b9f52dd41a932ba96f5c3cfbb95)
+pins [Charon](https://github.com/AeneasVerif/charon/blob/bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9/docs/usage.md)
+and uses Lean 4.38.0-rc2. This project uses 4.36.0. Test extraction in
+isolation and reconcile toolchain versions before importing generated
+definitions. No extraction has been run. Each change to a modelled Rust
+function needs a manual comparison until that step is automated.
