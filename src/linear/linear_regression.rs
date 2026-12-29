@@ -89,9 +89,9 @@
 //! * \\(R^2 = 1 - RSS / TSS\\), with \\(TSS = \sum_{i=1}^N (y_i - \bar{y})^2\\), and the adjusted \\(R^2 = 1 - (1 - R^2)\frac{N - 1}{N - p - 1}\\);
 //! * the F-statistic, \\(F = \frac{(TSS - RSS) / p}{RSS / (N - p - 1)}\\), for the test that all the coefficients (not the intercept) are zero.
 //!
-//! `smartcore` does not compute \\(A^TA\\), because this squares the condition number. It centers the features and scales them to
-//! length 1, which gives a matrix \\(Z\\) with the SVD \\(Z = USV^T\\). Thus \\((Z^TZ)^{-1} = VS^{-2}V^T\\), and the elements \\(v_j\\)
-//! come from this matrix, the scales and the means of the features.
+//! `smartcore` does not compute \\(A^TA\\), because this product squares the condition number. It centers each feature and scales it
+//! to length 1. The result is a matrix \\(Z\\) with the SVD \\(Z = USV^T\\), thus \\((Z^TZ)^{-1} = VS^{-2}V^T\\).
+//! The elements \\(v_j\\) come from this matrix, the scales and the means of the features.
 //!
 //! ## References:
 //!
@@ -647,12 +647,12 @@ impl<
     /// * the columns of `x` and the intercept column are linearly dependent, for example when a
     ///   feature is constant or when two features are collinear;
     /// * the model is not the least squares solution for `x` and `y`: a t-statistic can be wrong by
-    ///   more than 0.1. This also occurs when the solver loses too much precision, for example when
-    ///   the values are very large compared to their range, or for `f32` data with many rows. In
-    ///   this case, center the features and the target before the fit, or use `f64`;
-    /// * all values of `y` are equal, or `y` is an exact linear function of `x`: the residuals
-    ///   contain only rounding errors, thus the statistics have no meaning. Rounding errors that
-    ///   are independent of `x` can look like noise. Then the method returns very large t-statistics.
+    ///   more than 0.1. This error also occurs when the solver loses too much precision. Examples
+    ///   are values that are very large compared to their range, and `f32` data with many rows. To
+    ///   prevent this error, center the features and the target before the fit, or use `f64`;
+    /// * all values of `y` are equal, or `y` is an exact linear function of `x`. The residuals then
+    ///   contain only rounding errors, and the statistics have no meaning. Rounding errors that are
+    ///   independent of `x` can look like noise. Then the method returns very large t-statistics.
     ///
     /// ```
     /// use smartcore::linalg::basic::matrix::DenseMatrix;
