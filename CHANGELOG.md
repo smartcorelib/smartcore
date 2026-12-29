@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `preprocessing`: `OneHotEncoder::transform` returns an error for a value that is not a valid category, for example `1.7`, `-1` or `NaN`. Before this change, it converted these values to `u16` first, so `1.7` was encoded as category `1`, and `-1` and `NaN` as category `0`. `fit` already rejects these values.
+### Changed
+- `svm`: `SVC::fit` no longer keeps a cache of kernel values. The cache computed each value again before it looked it up, so it saved no work, and it grew with the square of the number of support vectors. The RBF kernel no longer allocates two vectors for each value, which also makes `SVR` faster. `f64` models do not change. `f32` models can change, because the cache rounded some kernel values to `f32` (#672).
 
 ## [0.10.0] - 2026-12-28
 
