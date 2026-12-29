@@ -1,4 +1,4 @@
-import Std
+import Smartcore.Arrays
 
 /-!
 Model of `Array2::matmul` and `Array2::ab` in src/linalg/basic/arrays.rs
@@ -11,9 +11,6 @@ No arithmetic laws or positive dimension assumptions are required.
 -/
 
 namespace Smartcore
-
-def dot {α : Type} [Zero α] [Add α] [Mul α] {n : Nat} (a b : Fin n → α) : α :=
-  (List.finRange n).foldl (fun s k => s + a k * b k) 0
 
 namespace Matmul
 
@@ -82,6 +79,13 @@ theorem cell_eq_dot (ta tb : Bool) (n : Nat) (a b : Nat → Nat → α) (r c : N
   unfold cell
   rw [ascending]
   cases ta <;> cases tb <;> rfl
+
+theorem cell_eq_view_dot (ta tb : Bool) (n : Nat) (a b : Nat → Nat → α)
+    (r c : Nat) (rustSum : List α → α) (h : Number.AgreesWithLoop rustSum) :
+    cell ta tb n a b r c =
+      ArrayView1.dot rustSum (fun i : Fin n => if ta then a i.val r else a r i.val)
+          (fun i => if tb then b c i.val else b i.val c) := by
+  rw [ArrayView1.dot_eq_loop rustSum h, cell_eq_dot]
 
 theorem ab_correct (ta tb : Bool) (ar ac br bc : Nat) (a b : Nat → Nat → α) :
     let d := dims ta tb ar ac br bc

@@ -1,4 +1,5 @@
 import Lean
+import Smartcore.Arrays
 import Smartcore.Indexing
 import Smartcore.Matmul
 

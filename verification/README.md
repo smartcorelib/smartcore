@@ -29,7 +29,35 @@ for unrelated edits. A match alone does not prove semantic equivalence.
 Keep these checks separate from normal Rust builds. `cargo package --list`
 must contain no `verification/` files.
 
-## Scope
+## Verification order
+
+1. `Smartcore/Numbers.lean` models the operations used from `Number`.
+   It also compares the default `square` methods of `RealNumber` and
+   `FloatNumber`. It assumes no field laws or floating-point identities.
+2. `Smartcore/Arrays.lean` models `ArrayView1::dot` for two views of
+   equal length. The iterator must visit each valid index in order.
+   `dot_eq_direct` relates the zipped iterator to indexed accumulation
+   if the scalar's `Sum` agrees with the zero-initialised `+=` loop.
+   The trait bounds alone do not imply this condition. In particular,
+   check signed zero before claiming that floating-point bits agree.
+3. Check matrix storage and operations against these assumptions.
+
+## Zero-copy and performance
+
+Rust reads borrowed views with `iterator(0)` or `get`. The Lean lists
+describe the order of reads. Do not translate them into temporary Rust
+vectors. Preserve iteration order, avoid clones and transposed copies,
+and keep proof checks out of the production path.
+
+For a proposed Rust optimisation, compare release builds on the same
+machine with identical inputs and compiler flags. Check both storage
+orders, strided views, empty dimensions and rectangular shapes. Compare
+output bits, peak memory, allocation counts and median time over repeated
+interleaved runs. Separate required output storage from iterator overhead
+and temporary input buffers. Report regressions before merging. The Lean
+proofs do not measure latency, allocations or compiler optimisations.
+
+## Matrix scope
 
 `Smartcore/Indexing.lean` models `DenseMatrix::new` and `get` in
 `src/linalg/basic/matrix.rs`. For valid coordinates, `get_safe` bounds
