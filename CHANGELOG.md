@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the point of a tree that has one point. Before this change, they returned no points. With the default search algorithm and one training sample, `KNNClassifier::predict` returned an error, `KNNRegressor::predict` returned `NaN`, and `DBSCAN` with `min_samples = 1` labelled the sample as noise. Models saved by earlier versions do not need a refit.
+### Changed
+- `svm`: `SVC::fit` no longer keeps a cache of kernel values. The cache computed each value again before it looked it up, so it saved no work, and it grew with the square of the number of support vectors. The RBF kernel no longer allocates two vectors for each value, which also makes `SVR` faster. `f64` models do not change. `f32` models can change, because the cache rounded some kernel values to `f32` (#672).
 
 ## [0.10.0] - 2026-12-28
 
