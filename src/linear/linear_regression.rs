@@ -714,10 +714,15 @@ impl<
             .ok_or_else(conversion_error)?;
         let residuals = residuals(x, y, &beta)?;
         let rss = residuals.iter().map(|r| r * r).sum::<f64>();
-        let tss = total_sum_of_squares(y)?;
+        let tss = y.variance() * n_samples as f64;
         if !rss.is_finite() || !tss.is_finite() {
             return Err(Failed::input(
                 "X or y has a value that is not finite, or a sum of squares overflows",
+            ));
+        }
+        if tss == 0.0 {
+            return Err(Failed::input(
+                "All values of y are equal, thus R^2 and the F-statistic are not defined",
             ));
         }
         let sigma2 = rss / degrees_of_freedom as f64;
@@ -854,31 +859,6 @@ fn residuals<TX: RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>(
         residuals.push(residual);
     }
     Ok(residuals)
-}
-
-/// Returns the sum of the squared deviations from the mean, or an error when all values are
-/// equal, because the statistics that divide by this sum are not defined.
-fn total_sum_of_squares<T: Number, Y: Array1<T>>(y: &Y) -> Result<f64, Failed> {
-    // The mean of equal values can have a rounding error, so the sum is not always exactly 0
-    let y_0 = y.get(0);
-    if y.iterator(0).all(|v| v == y_0) {
-        return Err(Failed::input(
-            "All values of y are equal, thus R^2 and the F-statistic are not defined",
-        ));
-    }
-    // The deviations are taken from the first value, so an offset of y does not cost precision
-    let first = y_0.to_f64().ok_or_else(conversion_error)?;
-    let mut mean = 0f64;
-    for v in y.iterator(0) {
-        mean += v.to_f64().ok_or_else(conversion_error)? - first;
-    }
-    mean /= y.shape() as f64;
-    let mut sum = 0f64;
-    for v in y.iterator(0) {
-        let deviation = v.to_f64().ok_or_else(conversion_error)? - first - mean;
-        sum += deviation * deviation;
-    }
-    Ok(sum)
 }
 
 /// SVD of the features after each column is centered and scaled to length 1.
