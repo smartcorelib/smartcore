@@ -76,7 +76,7 @@
 use core::cmp::Reverse;
 use core::fmt::Debug;
 use core::marker::PhantomData;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use num::Bounded;
 use rand::seq::SliceRandom;
@@ -342,11 +342,6 @@ struct SupportVector<TX: Number + RealNumber> {
     cmin: f64,
     cmax: f64,
     k: f64,
-}
-
-struct Cache<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
-    data: HashMap<(usize, usize), f64>,
-    phantom: PhantomData<(X, Y, TY, TX)>,
 }
 
 struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
@@ -703,31 +698,6 @@ impl<TX: Number + RealNumber> SupportVector<TX> {
     }
 }
 
-impl<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> Cache<TX, TY, X, Y> {
-    fn new() -> Cache<TX, TY, X, Y> {
-        Cache {
-            data: HashMap::new(),
-            phantom: PhantomData,
-        }
-    }
-
-    fn get(&mut self, i: &SupportVector<TX>, j: &SupportVector<TX>, or_insert: f64) -> f64 {
-        let idx_i = i.index;
-        let idx_j = j.index;
-        #[allow(clippy::or_fun_call)]
-        let entry = self.data.entry((idx_i, idx_j)).or_insert(or_insert);
-        *entry
-    }
-
-    fn insert(&mut self, key: (usize, usize), value: f64) {
-        self.data.insert(key, value);
-    }
-
-    fn drop(&mut self, idxs_to_drop: HashSet<usize>) {
-        self.data.retain(|k, _| !idxs_to_drop.contains(&k.0));
-    }
-}
-
 impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>>
     Optimizer<'a, TX, TY, X, Y>
 {
@@ -759,9 +729,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
     fn optimize(mut self) -> Result<(Vec<Vec<TX>>, Vec<TX>, TX), Failed> {
         let (n, m) = self.x.shape();
 
-        let mut cache: Cache<TX, TY, X, Y> = Cache::new();
-
-        self.initialize(&mut cache)?;
+        self.initialize()?;
 
         let tol = self.parameters.tol;
         let good_enough = TX::from_i32(1000).unwrap();
@@ -776,9 +744,9 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 } else {
                     -1
                 } as f64;
-                self.process(i, &x, y, &mut cache)?;
+                self.process(i, &x, y)?;
                 loop {
-                    self.reprocess(tol, &mut cache);
+                    self.reprocess(tol);
                     self.find_min_max_gradient();
                     if self.gmax - self.gmin < good_enough {
                         break;
@@ -787,7 +755,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             }
         }
 
-        self.finish(&mut cache);
+        self.finish();
 
         let mut support_vectors: Vec<Vec<TX>> = Vec::new();
         let mut w: Vec<TX> = Vec::new();
@@ -802,7 +770,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         Ok((support_vectors, w, b))
     }
 
-    fn initialize(&mut self, cache: &mut Cache<TX, TY, X, Y>) -> Result<(), Failed> {
+    fn initialize(&mut self) -> Result<(), Failed> {
         let (n, m) = self.x.shape();
         let few = 5;
         let mut cp = 0;
@@ -818,10 +786,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 -1
             } as f64;
             if y == 1.0 && cp < few {
-                if self.process(i, &x, y, cache)? {
+                if self.process(i, &x, y)? {
                     cp += 1;
                 }
-            } else if y == -1.0 && cn < few && self.process(i, &x, y, cache)? {
+            } else if y == -1.0 && cn < few && self.process(i, &x, y)? {
                 cn += 1;
             }
 
@@ -832,26 +800,17 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         Ok(())
     }
 
-    fn process(
-        &mut self,
-        i: usize,
-        x: &[TX],
-        y: f64,
-        cache: &mut Cache<TX, TY, X, Y>,
-    ) -> Result<bool, Failed> {
+    fn process(&mut self, i: usize, x: &[TX], y: f64) -> Result<bool, Failed> {
         if self.sv.iter().any(|v| v.index == i) {
             return Ok(true);
         }
 
         let mut g = y;
 
-        let mut cache_values: Vec<((usize, usize), TX)> = Vec::new();
-
         for v in self.sv.iter() {
             let xi: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
             let xj: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
             let k = self.parameters.kernel.as_ref().unwrap().apply(&xi, &xj)?;
-            cache_values.push(((i, v.index), TX::from(k).unwrap()));
             g -= v.alpha * k;
         }
 
@@ -862,10 +821,6 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 || (y < 0.0 && g > self.gmax.to_f64().unwrap()))
         {
             return Ok(false);
-        }
-
-        for v in cache_values {
-            cache.insert(v.0, v.1.to_f64().unwrap());
         }
 
         let x_f64: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
@@ -889,28 +844,28 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         );
 
         if y > 0.0 {
-            self.smo(None, Some(0), TX::zero(), cache);
+            self.smo(None, Some(0), TX::zero());
         } else {
-            self.smo(Some(0), None, TX::zero(), cache);
+            self.smo(Some(0), None, TX::zero());
         }
 
         Ok(true)
     }
 
-    fn reprocess(&mut self, tol: TX, cache: &mut Cache<TX, TY, X, Y>) -> bool {
-        let status = self.smo(None, None, tol, cache);
-        self.clean(cache);
+    fn reprocess(&mut self, tol: TX) -> bool {
+        let status = self.smo(None, None, tol);
+        self.clean();
         status
     }
 
-    fn finish(&mut self, cache: &mut Cache<TX, TY, X, Y>) {
+    fn finish(&mut self) {
         let mut max_iter = self.sv.len();
 
-        while self.smo(None, None, self.parameters.tol, cache) && max_iter > 0 {
+        while self.smo(None, None, self.parameters.tol) && max_iter > 0 {
             max_iter -= 1;
         }
 
-        self.clean(cache);
+        self.clean();
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -938,26 +893,19 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         self.recalculate_minmax_grad = false
     }
 
-    fn clean(&mut self, cache: &mut Cache<TX, TY, X, Y>) {
+    fn clean(&mut self) {
         self.find_min_max_gradient();
 
         let gmax = self.gmax;
         let gmin = self.gmin;
 
-        let mut idxs_to_drop: HashSet<usize> = HashSet::new();
         self.sv.retain(|v| {
-            if v.alpha == 0f64
+            !(v.alpha == 0f64
                 && ((TX::from(v.grad).unwrap() >= gmax && TX::zero() >= TX::from(v.cmax).unwrap())
                     || (TX::from(v.grad).unwrap() <= gmin
-                        && TX::zero() <= TX::from(v.cmin).unwrap()))
-            {
-                idxs_to_drop.insert(v.index);
-                return false;
-            };
-            true
+                        && TX::zero() <= TX::from(v.cmin).unwrap())))
         });
 
-        cache.drop(idxs_to_drop);
         self.recalculate_minmax_grad = true;
     }
 
@@ -976,14 +924,13 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         &mut self,
         idx_1: Option<usize>,
         idx_2: Option<usize>,
-        cache: &mut Cache<TX, TY, X, Y>,
     ) -> Option<(usize, usize, f64)> {
         match (idx_1, idx_2) {
             (None, None) => {
                 if self.gmax > -self.gmin {
-                    self.select_pair(None, Some(self.svmax), cache)
+                    self.select_pair(None, Some(self.svmax))
                 } else {
-                    self.select_pair(Some(self.svmin), None, cache)
+                    self.select_pair(Some(self.svmin), None)
                 }
             }
             (Some(idx_1), None) => {
@@ -998,16 +945,13 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     let v = &self.sv[i];
                     let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
                     let z = v.grad - gm;
-                    let k = cache.get(
-                        sv1,
-                        v,
-                        self.parameters
-                            .kernel
-                            .as_ref()
-                            .unwrap()
-                            .apply(&xi, &xj)
-                            .unwrap(),
-                    );
+                    let k = self
+                        .parameters
+                        .kernel
+                        .as_ref()
+                        .unwrap()
+                        .apply(&xi, &xj)
+                        .unwrap();
                     let mut curv = km + v.k - 2f64 * k;
                     if curv <= 0f64 {
                         curv = self.tau.to_f64().unwrap();
@@ -1064,16 +1008,13 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     let v = &self.sv[i];
                     let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
                     let z = gm - v.grad;
-                    let k = cache.get(
-                        sv2,
-                        v,
-                        self.parameters
-                            .kernel
-                            .as_ref()
-                            .unwrap()
-                            .apply(&xi, &xj)
-                            .unwrap(),
-                    );
+                    let k = self
+                        .parameters
+                        .kernel
+                        .as_ref()
+                        .unwrap()
+                        .apply(&xi, &xj)
+                        .unwrap();
                     let mut curv = km + v.k - 2f64 * k;
                     if curv <= 0f64 {
                         curv = self.tau.to_f64().unwrap();
@@ -1142,14 +1083,8 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         }
     }
 
-    fn smo(
-        &mut self,
-        idx_1: Option<usize>,
-        idx_2: Option<usize>,
-        tol: TX,
-        cache: &mut Cache<TX, TY, X, Y>,
-    ) -> bool {
-        match self.select_pair(idx_1, idx_2, cache) {
+    fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>, tol: TX) -> bool {
+        match self.select_pair(idx_1, idx_2) {
             Some((idx_1, idx_2, k_v_12)) => {
                 let mut curv = self.sv[idx_1].k + self.sv[idx_2].k - 2f64 * k_v_12;
                 if curv <= 0f64 {
@@ -1178,7 +1113,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     }
                 }
 
-                self.update(idx_1, idx_2, TX::from(step).unwrap(), cache);
+                self.update(idx_1, idx_2, TX::from(step).unwrap());
 
                 self.gmax - self.gmin > tol
             }
@@ -1186,7 +1121,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         }
     }
 
-    fn update(&mut self, v1: usize, v2: usize, step: TX, cache: &mut Cache<TX, TY, X, Y>) {
+    fn update(&mut self, v1: usize, v2: usize, step: TX) {
         self.sv[v1].alpha -= step.to_f64().unwrap();
         self.sv[v2].alpha += step.to_f64().unwrap();
 
@@ -1194,26 +1129,20 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         let xi_v2: Vec<_> = self.sv[v2].x.iter().map(|e| e.to_f64().unwrap()).collect();
         for i in 0..self.sv.len() {
             let xj: Vec<_> = self.sv[i].x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k2 = cache.get(
-                &self.sv[v2],
-                &self.sv[i],
-                self.parameters
-                    .kernel
-                    .as_ref()
-                    .unwrap()
-                    .apply(&xi_v2, &xj)
-                    .unwrap(),
-            );
-            let k1 = cache.get(
-                &self.sv[v1],
-                &self.sv[i],
-                self.parameters
-                    .kernel
-                    .as_ref()
-                    .unwrap()
-                    .apply(&xi_v1, &xj)
-                    .unwrap(),
-            );
+            let k2 = self
+                .parameters
+                .kernel
+                .as_ref()
+                .unwrap()
+                .apply(&xi_v2, &xj)
+                .unwrap();
+            let k1 = self
+                .parameters
+                .kernel
+                .as_ref()
+                .unwrap()
+                .apply(&xi_v1, &xj)
+                .unwrap();
             self.sv[i].grad -= step.to_f64().unwrap() * (k2 - k1);
         }
 
