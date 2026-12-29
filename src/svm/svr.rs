@@ -85,7 +85,7 @@ use crate::svm::{Kernel, Kernels};
 
 /// SVR Parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[must_use]
 pub struct SVRParameters<T: Number + FloatNumber + PartialOrd> {
     /// Epsilon in the epsilon-SVR model.
@@ -95,23 +95,20 @@ pub struct SVRParameters<T: Number + FloatNumber + PartialOrd> {
     /// Tolerance for stopping criterion.
     pub tol: T,
     /// The kernel function.
-    #[cfg_attr(
-        all(feature = "serde", target_arch = "wasm32"),
-        serde(skip_serializing, skip_deserializing)
-    )]
     pub kernel: Option<Kernels>,
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 /// Epsilon-Support Vector Regression
+///
+/// A fitted model borrows nothing, so it can be kept as `SVR<'static, ..>`.
 pub struct SVR<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> {
     instances: Option<Vec<Vec<f64>>>,
-    #[cfg_attr(feature = "serde", serde(skip_deserializing))]
-    parameters: Option<&'a SVRParameters<T>>,
+    parameters: Option<SVRParameters<T>>,
     w: Option<Vec<T>>,
     b: T,
-    phantom: PhantomData<(X, Y)>,
+    phantom: PhantomData<(&'a T, X, Y)>,
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -210,11 +207,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
     /// * `y` - target values
     /// * `kernel` - the kernel function
     /// * `parameters` - optional parameters, use `Default::default()` to set parameters to default values.
-    pub fn fit(
-        x: &'a X,
-        y: &'a Y,
-        parameters: &'a SVRParameters<T>,
-    ) -> Result<SVR<'a, T, X, Y>, Failed> {
+    pub fn fit(x: &X, y: &Y, parameters: &SVRParameters<T>) -> Result<SVR<'a, T, X, Y>, Failed> {
         let (n, _) = x.shape();
 
         if n != y.shape() {
@@ -230,13 +223,13 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
             ));
         }
 
-        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters)?;
+        let optimizer = Optimizer::new(x, y, parameters)?;
 
         let (support_vectors, weight, b) = optimizer.smo();
 
         Ok(SVR {
             instances: Some(support_vectors),
-            parameters: Some(parameters),
+            parameters: Some(parameters.clone()),
             w: Some(weight),
             b,
             phantom: PhantomData,
@@ -695,7 +688,24 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
+    fn svr_outlives_its_training_data() {
+        fn fit() -> SVR<'static, f64, DenseMatrix<f64>, Vec<f64>> {
+            let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0]]).unwrap();
+            let parameters = SVRParameters::default().with_kernel(Kernels::linear());
+            SVR::fit(&x, &vec![1.0, 2.0, 3.0], &parameters).unwrap()
+        }
+
+        let x = DenseMatrix::from_2d_array(&[&[2.0]]).unwrap();
+        let y_hat = fit().predict(&x).unwrap();
+        assert!((y_hat[0] - 2.0).abs() < 0.2);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
     fn svr_serde() {
         let x = DenseMatrix::from_2d_array(&[
             &[234.289, 235.6, 159.0, 107.608, 1947., 60.323],
@@ -727,10 +737,15 @@ mod tests {
 
         let svr = SVR::fit(&x, &y, &params).unwrap();
 
-        let deserialized_svr: SVR<'_, f64, DenseMatrix<f64>, _> =
+        let from_json: SVR<'_, f64, DenseMatrix<f64>, _> =
             serde_json::from_str(&serde_json::to_string(&svr).unwrap()).unwrap();
+        let from_postcard: SVR<'_, f64, DenseMatrix<f64>, _> =
+            postcard::from_bytes(&postcard::to_allocvec(&svr).unwrap()).unwrap();
 
-        assert_eq!(svr, deserialized_svr);
+        for loaded in [from_json, from_postcard] {
+            assert_eq!(svr, loaded);
+            assert_eq!(svr.predict(&x).unwrap(), loaded.predict(&x).unwrap());
+        }
     }
 
     #[cfg_attr(

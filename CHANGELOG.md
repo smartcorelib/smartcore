@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `svm`: `Kernel::as_builtin` returns the kernel if it is one of the `Kernels`, and `SVRParameters` implements `Clone` (#267).
+
+### Changed
+- `svm`: a fitted `SVR` no longer borrows the training data and the parameters, so it can be returned from a function or kept in a struct. The change is additive.
+
+### Fixed
+- `svm`: a saved `SVC`, `SVR` or `MultiClassSVC` can predict after loading, also on `wasm32`. Before this change, the kernel was not saved or not read back, so `predict` panicked for `SVC` and `SVR`, and `MultiClassSVC` could not be saved. An `SVR` saved by 0.4.2 or later now works, except one saved on `wasm32`. An `SVC` saved by an older version has no kernel: fit and save it again. A custom `Kernel` is not saved (#267).
+
 ## [0.10.1] - 2026-12-29
 
 ### Added

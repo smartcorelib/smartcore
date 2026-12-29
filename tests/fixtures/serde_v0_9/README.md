@@ -17,3 +17,4 @@ and `serde_json::to_string_pretty`.
 - `DecisionTreeClassifier`, `DecisionTreeRegressor`: `::default().with_seed(42)`
 - `RandomForestClassifier`: `::default().with_n_trees(3).with_seed(42)`
 - `KMeans`: `::default().with_k(2)` (default seed)
+- `SVR`: `::default().with_kernel(Kernels::rbf().with_gamma(0.1)).with_c(10.0)`

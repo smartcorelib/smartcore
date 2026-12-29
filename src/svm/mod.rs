@@ -51,6 +51,12 @@ pub trait Kernel: Debug {
     #[expect(clippy::ptr_arg)]
     /// Apply kernel function to x_i and x_j
     fn apply(&self, x_i: &Vec<f64>, x_j: &Vec<f64>) -> Result<f64, Failed>;
+
+    /// Returns the kernel if it is one of the built-in [`Kernels`].
+    /// Only a built-in kernel is saved with a fitted model.
+    fn as_builtin(&self) -> Option<&Kernels> {
+        None
+    }
 }
 
 /// A enumerator for all the kernels type to support.
@@ -317,6 +323,10 @@ impl Kernels {
 /// See the [`Kernels`] enum documentation for more details on each kernel type and its parameters.
 #[cfg_attr(all(feature = "serde", not(target_arch = "wasm32")), typetag::serde)]
 impl Kernel for Kernels {
+    fn as_builtin(&self) -> Option<&Kernels> {
+        Some(self)
+    }
+
     fn apply(&self, x_i: &Vec<f64>, x_j: &Vec<f64>) -> Result<f64, Failed> {
         match self {
             Kernels::Linear => Ok(x_i.dot(x_j)),

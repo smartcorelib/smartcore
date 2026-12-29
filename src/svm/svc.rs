@@ -90,7 +90,7 @@ use crate::linalg::basic::arrays::{Array, Array1, Array2, MutArray};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 use crate::rand_custom::get_rng_impl;
-use crate::svm::Kernel;
+use crate::svm::{Kernel, Kernels};
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
@@ -164,6 +164,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
 /// * `TY` - The numeric type of the target labels (must implement `Number` and `Ord`).
 /// * `X` - The type representing the 2D array of input features (e.g., a matrix).
 /// * `Y` - The type representing the 1D array of target labels (e.g., a vector).
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct MultiClassSVC<
     'a,
     TX: Number + RealNumber,
@@ -322,6 +323,9 @@ pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX
     ))
 )]
 /// Support Vector Classifier
+///
+/// With the `serde` feature, a fitted model can be saved if its kernel is one of the [`Kernels`].
+/// A loaded model borrows nothing, so it can be kept as `SVC<'static, ..>`.
 pub struct SVC<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
     classes: Option<(TY, TY)>,
     instances: Option<Vec<Vec<TX>>>,
@@ -330,6 +334,9 @@ pub struct SVC<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
     w: Option<Vec<TX>>,
     b: Option<TX>,
     phantomdata: PhantomData<(X, Y)>,
+    /// Saved with the model. `None` for a custom kernel, and in models saved up to 0.10.1.
+    #[cfg_attr(feature = "serde", serde(default))]
+    kernel: Option<Kernels>,
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -416,6 +423,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             w: Option::None,
             b: Option::None,
             phantomdata: PhantomData,
+            kernel: Option::None,
         }
     }
     fn fit(
@@ -567,6 +575,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
             w: Some(weight),        // The learned weight vector (for linear kernels).
             b: Some(b),             // The learned bias term.
             phantomdata: PhantomData, // Placeholder for type parameters not directly stored.
+            kernel: parameters
+                .kernel
+                .as_ref()
+                .and_then(|kernel| kernel.as_builtin().cloned()),
         })
     }
     /// Predicts estimated class labels from `x`
@@ -598,6 +610,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
     pub fn decision_function(&self, x: &'a X) -> Result<Vec<TX>, Failed> {
         match &self.classes {
             Some(_) => {
+                let kernel = self.kernel()?;
                 let (n, _) = x.shape();
                 let mut y_hat: Vec<TX> = Array1::zeros(n);
 
@@ -605,7 +618,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
                 for i in 0..n {
                     row.clear();
                     row.extend(x.get_row(i).iterator(0).copied());
-                    let row_pred: TX = self.predict_for_row(&row);
+                    let row_pred: TX = self.predict_for_row(&row, kernel);
                     y_hat.set(i, row_pred);
                 }
 
@@ -617,7 +630,17 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
         }
     }
 
-    fn predict_for_row(&self, x: &[TX]) -> TX {
+    fn kernel(&self) -> Result<&dyn Kernel, Failed> {
+        match (&self.kernel, self.parameters) {
+            (Some(kernel), _) => Ok(kernel),
+            (None, Some(parameters)) => Ok(parameters.kernel.as_deref().unwrap()),
+            (None, None) => Err(Failed::predict(
+                "the model was saved without its kernel, fit it again",
+            )),
+        }
+    }
+
+    fn predict_for_row(&self, x: &[TX], kernel: &dyn Kernel) -> TX {
         let mut f = self.b.unwrap();
 
         let xi: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
@@ -626,18 +649,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
                 .iter()
                 .map(|e| e.to_f64().unwrap())
                 .collect();
-            f += self.w.as_ref().unwrap()[i]
-                * TX::from(
-                    self.parameters
-                        .as_ref()
-                        .unwrap()
-                        .kernel
-                        .as_ref()
-                        .unwrap()
-                        .apply(&xi, &xj)
-                        .unwrap(),
-                )
-                .unwrap();
+            f += self.w.as_ref().unwrap()[i] * TX::from(kernel.apply(&xi, &xj).unwrap()).unwrap();
         }
 
         f
@@ -1395,7 +1407,7 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
+    #[cfg(feature = "serde")]
     fn svc_serde() {
         let x = DenseMatrix::from_2d_array(&[
             &[5.1, 3.5, 1.4, 0.2],
@@ -1425,15 +1437,63 @@ mod tests {
             -1, -1, -1, -1, -1, -1, -1, -1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         ];
 
-        let knl = Kernels::linear();
+        let knl = Kernels::rbf().with_gamma(0.7);
         let parameters = SVCParameters::default().with_kernel(knl);
         let svc = SVC::fit(&x, &y, &parameters).unwrap();
 
-        // serialization
-        let deserialized_svc: SVC<'_, f64, i32, _, _> =
+        let from_json: SVC<'_, f64, i32, _, _> =
             serde_json::from_str(&serde_json::to_string(&svc).unwrap()).unwrap();
+        let from_postcard: SVC<'_, f64, i32, _, _> =
+            postcard::from_bytes(&postcard::to_allocvec(&svc).unwrap()).unwrap();
 
-        assert_eq!(svc, deserialized_svc);
+        for loaded in [from_json, from_postcard] {
+            assert_eq!(svc, loaded);
+            assert_eq!(svc.predict(&x).unwrap(), loaded.predict(&x).unwrap());
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn svc_multiclass_serde() {
+        let x = DenseMatrix::from_2d_array(&[&[0.0], &[1.0], &[5.0], &[6.0], &[10.0], &[11.0]])
+            .unwrap();
+        let y = vec![0, 0, 1, 1, 2, 2];
+        let parameters = SVCParameters::default().with_kernel(Kernels::rbf().with_gamma(0.7));
+        let svc = MultiClassSVC::fit(&x, &y, &parameters).unwrap();
+
+        let loaded: MultiClassSVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            postcard::from_bytes(&postcard::to_allocvec(&svc).unwrap()).unwrap();
+
+        assert_eq!(loaded.predict(&x).unwrap(), [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
+    }
+
+    #[derive(Debug)]
+    #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+    struct CustomKernel;
+
+    #[cfg_attr(all(feature = "serde", not(target_arch = "wasm32")), typetag::serde)]
+    impl Kernel for CustomKernel {
+        fn apply(&self, x_i: &Vec<f64>, x_j: &Vec<f64>) -> Result<f64, Failed> {
+            Kernels::Linear.apply(x_i, x_j)
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svc_fit_predict_custom_kernel() {
+        let x = DenseMatrix::from_2d_array(&[&[0.0], &[1.0], &[4.0], &[5.0]]).unwrap();
+        let y = vec![-1, -1, 1, 1];
+        let parameters = SVCParameters::default().with_kernel(CustomKernel);
+        let svc = SVC::fit(&x, &y, &parameters).unwrap();
+
+        assert_eq!(svc.predict(&x).unwrap(), [-1.0, -1.0, 1.0, 1.0]);
     }
 
     #[cfg_attr(

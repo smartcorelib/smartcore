@@ -15,6 +15,8 @@ use smartcore::linear::logistic_regression::LogisticRegression;
 use smartcore::linear::ridge_regression::RidgeRegression;
 use smartcore::naive_bayes::gaussian::GaussianNB;
 use smartcore::preprocessing::numerical::StandardScaler;
+use smartcore::svm::svc::SVC;
+use smartcore::svm::svr::SVR;
 use smartcore::tree::decision_tree_classifier::DecisionTreeClassifier;
 use smartcore::tree::decision_tree_regressor::DecisionTreeRegressor;
 
@@ -151,4 +153,23 @@ fn load_v0_9_kmeans() {
         serde_json::from_str(include_str!("fixtures/serde_v0_9/kmeans.json")).unwrap();
     let labels = model.predict(&classification_x()).unwrap();
     assert_eq!(labels, vec![1, 1, 1, 0, 0, 0]);
+}
+
+#[test]
+fn load_v0_9_svr() {
+    let model: SVR<'_, f64, DenseMatrix<f64>, Vec<f64>> =
+        serde_json::from_str(include_str!("fixtures/serde_v0_9/svr.json")).unwrap();
+    let x = regression_x();
+    let preds = model.predict(&x).unwrap();
+    let expected = [8.09976, 7.10024, 17.93151, 17.06830, 27.89976, 26.89985];
+    for (actual, exp) in preds.iter().zip(expected.iter()) {
+        assert!((actual - exp).abs() < 1e-4, "expected {exp}, got {actual}");
+    }
+}
+
+#[test]
+fn v0_9_svc_was_saved_without_its_kernel() {
+    let json = r#"{"classes":[0,1],"instances":[[1.0,2.0]],"w":[1.0],"b":0.0,"phantomdata":null}"#;
+    let model: SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> = serde_json::from_str(json).unwrap();
+    assert!(model.predict(&regression_x()).is_err());
 }
