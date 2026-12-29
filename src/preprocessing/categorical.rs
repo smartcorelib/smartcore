@@ -170,9 +170,16 @@ impl OneHotEncoder {
 
         for (pidx, &old_cidx) in self.col_idx_categorical.iter().enumerate() {
             let cidx = new_col_idx[old_cidx];
-            let col_iter = (0..nrows).map(|r| x.get((r, old_cidx)).to_category());
             let sencoder = &self.category_mappers[pidx];
-            let oh_series = col_iter.map(|c| sencoder.get_one_hot::<T, Vec<T>>(&c));
+            let oh_series = (0..nrows).map(|r| {
+                let v = *x.get((r, old_cidx));
+                // `to_category` truncates, so check the value first, as `fit` does
+                if v.is_valid() {
+                    sencoder.get_one_hot::<T, Vec<T>>(&v.to_category())
+                } else {
+                    None
+                }
+            });
 
             for (row, oh_vec) in oh_series.enumerate() {
                 match oh_vec {
@@ -397,5 +404,22 @@ mod tests {
         let params = OneHotEncoderParams::from_cat_idx(&[1]);
         let result = OneHotEncoder::fit(&m, params);
         assert!(result.is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn transform_fails_on_bad_category() {
+        let x = DenseMatrix::from_2d_array(&[&[0.0, 1.5], &[1.0, 1.5], &[2.0, 1.5]]).unwrap();
+        let params = OneHotEncoderParams::from_cat_idx(&[0]);
+        let oh_enc = OneHotEncoder::fit(&x, params).unwrap();
+
+        // The conversion to a category changes each of these values to a known category.
+        for value in [1.7, -1.0, f64::NAN] {
+            let x = DenseMatrix::from_2d_array(&[&[1.0, 1.5], &[value, 1.5]]).unwrap();
+            assert!(oh_enc.transform(&x).is_err(), "value {value}");
+        }
     }
 }
