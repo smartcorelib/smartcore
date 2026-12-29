@@ -110,7 +110,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{Predictor, SupervisedEstimator};
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array, Array1, Array2, MutArray};
+use crate::linalg::basic::arrays::{Array, Array1, Array2, ArrayView1, MutArray};
 use crate::linalg::basic::matrix::DenseMatrix;
 use crate::linalg::traits::qr::QRDecomposable;
 use crate::linalg::traits::svd::{SVD, SVDDecomposable};
@@ -713,7 +713,7 @@ impl<
             .collect::<Option<Vec<f64>>>()
             .ok_or_else(conversion_error)?;
         let residuals = residuals(x, y, &beta)?;
-        let rss = residuals.iter().map(|r| r * r).sum::<f64>();
+        let rss = residuals.dot(&residuals);
         let tss = y.variance() * n_samples as f64;
         if !rss.is_finite() || !tss.is_finite() {
             return Err(Failed::input(
@@ -861,7 +861,7 @@ fn residuals<TX: RealNumber, TY: Number, X: Array2<TX>, Y: Array1<TY>>(
     Ok(residuals)
 }
 
-/// SVD of the features after each column is centered and scaled to length 1.
+/// SVD of the features. Each column is centered and has length 1.
 /// The scales make the rank check independent of the units of the features.
 struct CenteredDesign {
     svd: SVD<f64, DenseMatrix<f64>>,
@@ -883,58 +883,45 @@ impl CenteredDesign {
             )
         };
 
-        // The SVD is faster with column-major storage
-        let values = x
-            .iterator(1)
-            .map(|v| v.to_f64())
-            .collect::<Option<Vec<f64>>>()
-            .ok_or_else(conversion_error)?;
-        let mut z = DenseMatrix::new(n_samples, n_features, values, true)?;
+        let mut values = Vec::with_capacity(n_samples * n_features);
         let mut means = Vec::with_capacity(n_features);
         let mut scales = Vec::with_capacity(n_features);
-        // Sum of the squared bounds of the relative error of each column of Z
-        let mut squared_error = 0f64;
+        // Largest absolute value of each column, divided by the scale of the column
+        let mut relative_sizes = Vec::with_capacity(n_features);
         for j in 0..n_features {
-            // The deviations are taken from the first value, so they are exactly 0 for a
-            // constant column
-            let first = *z.get((0, j));
-            let (mut max_abs, mut mean_deviation) = (0f64, 0f64);
-            for i in 0..n_samples {
-                let v = *z.get((i, j));
-                max_abs = max_abs.max(v.abs());
-                mean_deviation += (v - first) / n;
-            }
-            let mut max_deviation = 0f64;
-            for i in 0..n_samples {
-                let deviation = *z.get((i, j)) - first - mean_deviation;
-                z.set((i, j), deviation);
-                max_deviation = max_deviation.max(deviation.abs());
-            }
+            let mut column = x
+                .get_col(j)
+                .iterator(0)
+                .map(|v| v.to_f64())
+                .collect::<Option<Vec<f64>>>()
+                .ok_or_else(conversion_error)?;
+            let max_abs = column.norm(f64::INFINITY);
+            // Subtract the first value before the mean. Then a constant column becomes exactly 0,
+            // and a large offset does not decrease the precision of the mean.
+            let first = column[0];
+            column.sub_scalar_mut(first);
+            let mean_deviation = column.iter().map(|v| v / n).sum::<f64>();
+            column.sub_scalar_mut(mean_deviation);
+            let max_deviation = column.norm(f64::INFINITY);
             if max_deviation == 0.0 {
                 return Err(singular());
             }
             // Divide by the largest deviation first, so the squares do not overflow
-            let mut sum = 0f64;
-            for i in 0..n_samples {
-                let ratio = *z.get((i, j)) / max_deviation;
-                sum += ratio * ratio;
-            }
-            let scale = max_deviation * sum.sqrt();
-            for i in 0..n_samples {
-                z.set((i, j), *z.get((i, j)) / scale);
-            }
-            let relative_size = max_abs / scale;
-            squared_error += n * relative_size * relative_size;
+            let scale = max_deviation * column.div_scalar(max_deviation).norm2();
+            column.div_scalar_mut(scale);
+            values.extend(column);
             means.push(first + mean_deviation);
             scales.push(scale);
+            relative_sizes.push(max_abs / scale);
         }
+        // The SVD is faster with column-major storage
+        let svd = DenseMatrix::new(n_samples, n_features, values, true)?.svd_mut()?;
 
-        let svd = z.svd_mut()?;
         // The rounding of the values of X to `T` changes a singular value by at most the first term.
         // The second term is for the rounding errors of the SVD.
-        let s_max = svd.s.iter().fold(0f64, |max, &s| max.max(s));
-        let tolerance = T::epsilon().to_f64().ok_or_else(conversion_error)? * squared_error.sqrt()
-            + n * f64::EPSILON * s_max;
+        let epsilon = T::epsilon().to_f64().ok_or_else(conversion_error)?;
+        let tolerance = epsilon * n.sqrt() * relative_sizes.norm2()
+            + n * f64::EPSILON * svd.s.norm(f64::INFINITY);
         if svd.s.iter().any(|&s| s <= tolerance) {
             return Err(singular());
         }
@@ -942,53 +929,38 @@ impl CenteredDesign {
     }
 
     /// Returns the length of the projection of `v` on the columns of \\(A = [X, 1]\\).
-    fn projection_length(&self, v: &[f64]) -> f64 {
-        let sum = v.iter().sum::<f64>();
-        let mut squared_length = sum * sum / v.len() as f64;
-        for k in 0..self.svd.s.len() {
-            let dot = v
-                .iter()
-                .enumerate()
-                .map(|(i, v_i)| v_i * self.svd.U.get((i, k)))
-                .sum::<f64>();
-            squared_length += dot * dot;
-        }
-        squared_length.sqrt()
+    fn projection_length(&self, v: &Vec<f64>) -> f64 {
+        let on_intercept = v.sum() / (v.len() as f64).sqrt();
+        v.xa(false, &self.svd.U).norm2().hypot(on_intercept)
     }
 
     /// Returns the square root of each diagonal element of \\((A^TA)^{-1}\\), where \\(A = [X, 1]\\).
     /// The last element is for the intercept column.
     fn inverse_gram_diagonal_sqrt(&self) -> Vec<f64> {
-        let n_features = self.scales.len();
-        // Length of S^-1 V^T w, thus the square root of w^T (Z^T Z)^-1 w
-        let length = |w: &[f64]| {
-            let mut sum = 0f64;
-            for (k, s_k) in self.svd.s.iter().enumerate() {
-                let dot = w
-                    .iter()
-                    .enumerate()
-                    .map(|(j, w_j)| w_j * self.svd.V.get((j, k)))
-                    .sum::<f64>();
-                sum += (dot / s_k) * (dot / s_k);
-            }
-            sum.sqrt()
+        // Length of S^-1 v
+        let length = |v: &dyn ArrayView1<f64>| {
+            let scaled: Vec<f64> = v
+                .iterator(0)
+                .zip(&self.svd.s)
+                .map(|(v_k, s_k)| v_k / s_k)
+                .collect();
+            scaled.norm2()
         };
-        let mut unit = vec![0f64; n_features];
-        let mut out = Vec::with_capacity(n_features + 1);
-        for (j, scale) in self.scales.iter().enumerate() {
-            unit[j] = 1.0;
-            out.push(length(&unit) / scale);
-            unit[j] = 0.0;
-        }
+        let mut out: Vec<f64> = self
+            .scales
+            .iter()
+            .enumerate()
+            .map(|(j, scale)| length(self.svd.V.get_row(j).as_ref()) / scale)
+            .collect();
         // For the intercept: 1/N + m^T (X_c^T X_c)^-1 m, where m contains the means of the features
-        let n_samples = self.svd.U.shape().0 as f64;
         let scaled_means: Vec<f64> = self
             .means
             .iter()
             .zip(&self.scales)
             .map(|(mean, scale)| mean / scale)
             .collect();
-        out.push(length(&scaled_means).hypot(n_samples.sqrt().recip()));
+        let n_samples = self.svd.U.shape().0 as f64;
+        out.push(length(&scaled_means.xa(false, &self.svd.V)).hypot(n_samples.sqrt().recip()));
         out
     }
 }
@@ -1793,40 +1765,42 @@ mod tests {
             .and_then(|lr| lr.summary(&x, &y))
             .unwrap();
 
-        // Without column scaling, the smallest unit is below the rank cutoff
-        let units = [1.0, 1e-10, 1e8];
-        let scaled_x = DenseMatrix::from_iterator(
-            test_data::X
-                .iter()
-                .flat_map(|row| row.iter().zip(units).map(|(v, unit)| v * unit)),
-            8,
-            3,
-            0,
-        );
-        let scaled = LinearRegression::fit(&scaled_x, &y, Default::default())
-            .and_then(|lr| lr.summary(&scaled_x, &y))
-            .unwrap();
-
-        for (j, unit) in units.iter().enumerate() {
-            assert_rel_eq(
-                scaled.standard_errors()[j] * unit,
-                reference.standard_errors()[j],
-                1e-9,
-                "standard error",
+        // Without column scaling, the smallest unit is below the rank cutoff.
+        // The squares of the last two units underflow or overflow.
+        for units in [[1.0, 1e-10, 1e8], [1e-170; 3], [1e160; 3]] {
+            let scaled_x = DenseMatrix::from_iterator(
+                test_data::X
+                    .iter()
+                    .flat_map(|row| row.iter().zip(units).map(|(v, unit)| v * unit)),
+                8,
+                3,
+                0,
             );
+            let scaled = LinearRegression::fit(&scaled_x, &y, Default::default())
+                .and_then(|lr| lr.summary(&scaled_x, &y))
+                .unwrap();
+
+            for (j, unit) in units.iter().enumerate() {
+                assert_rel_eq(
+                    scaled.standard_errors()[j] * unit,
+                    reference.standard_errors()[j],
+                    1e-9,
+                    "standard error",
+                );
+                assert_rel_eq(
+                    scaled.t_statistics()[j],
+                    reference.t_statistics()[j],
+                    1e-9,
+                    "t-statistic",
+                );
+            }
             assert_rel_eq(
-                scaled.t_statistics()[j],
-                reference.t_statistics()[j],
+                scaled.f_statistic(),
+                reference.f_statistic(),
                 1e-9,
-                "t-statistic",
+                "F-statistic",
             );
         }
-        assert_rel_eq(
-            scaled.f_statistic(),
-            reference.f_statistic(),
-            1e-9,
-            "F-statistic",
-        );
     }
 
     #[cfg_attr(
@@ -1966,6 +1940,20 @@ mod tests {
                 .collect();
             let lr = LinearRegression::fit(&one_hot, &y, Default::default()).unwrap();
             let message = lr.summary(&one_hot, &y).unwrap_err().to_string();
+            assert!(message.contains("linearly dependent"), "{message}");
+
+            // The same timestamps with two different origins
+            let timestamps = DenseMatrix::from_iterator(
+                (0..n).flat_map(|i| {
+                    let t = 1e8 + (i % 10) as f64;
+                    [t, t + 2e8]
+                }),
+                n,
+                2,
+                0,
+            );
+            let lr = LinearRegression::fit(&timestamps, &y, Default::default()).unwrap();
+            let message = lr.summary(&timestamps, &y).unwrap_err().to_string();
             assert!(message.contains("linearly dependent"), "{message}");
 
             // The third column is a combination of the others, rounded to f32
