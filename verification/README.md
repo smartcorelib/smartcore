@@ -12,6 +12,7 @@ Install [Elan](https://github.com/leanprover/elan). From the repository root:
 ```sh
 shasum -a 256 -c verification/sources.sha256
 cd verification
+lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin
 lake build
 ```
 
@@ -48,6 +49,13 @@ output size fits in `usize` and allocation succeeds. Compatible inputs
 alone do not guarantee this: `(usize::MAX x 0) * (0 x 2)` has an
 unrepresentable output size. The model assumes total scalar operations
 and makes no claim about rounding errors or machine-level bit patterns.
+
+`Smartcore/Gram.lean` uses the `true, false` case for `a.ab(true, a, false)`
+in `src/linear/lasso_optimizer.rs`. `Gram.eq_transpose_mul` identifies
+the full product with Mathlib's transpose product over the real numbers.
+The remaining results cover the shape, individual entries, symmetry,
+diagonal sums of squares and empty dimensions. They do not cover lazy
+normalisation, a triangular optimisation or IEEE 754 arithmetic.
 
 ## Extraction assessment
 

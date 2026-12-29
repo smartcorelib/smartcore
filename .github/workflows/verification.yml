@@ -36,4 +36,5 @@ jobs:
         working-directory: verification
         run: |
           elan toolchain install "$(cat lean-toolchain)"
+          lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin
           lake build

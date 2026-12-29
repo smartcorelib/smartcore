@@ -1,6 +1,9 @@
+module
+
 import Lean
-import Smartcore.Indexing
-import Smartcore.Matmul
+public import Smartcore.Indexing
+public import Smartcore.Matmul
+public import Smartcore.Gram
 
 -- Audit all public Smartcore theorems, including transitive dependencies.
 open Lean in

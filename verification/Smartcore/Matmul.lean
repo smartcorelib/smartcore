@@ -1,4 +1,8 @@
-import Std
+module
+
+public import Std
+
+@[expose] public section
 
 /-!
 Model of `Array2::matmul` and `Array2::ab` in src/linalg/basic/arrays.rs
