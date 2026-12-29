@@ -107,6 +107,9 @@ lto = true
 codegen-units = 1
 overflow-checks = true
 
+[package.metadata.docs.rs]
+all-features = true
+
 [lints.rust]
 # Avoid unexpected_cfgs warnings (edition 2024) for the cfgs code/tests set.
 unexpected_cfgs = { level = "warn", check-cfg = [
