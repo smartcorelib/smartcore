@@ -58,6 +58,12 @@ theorem symmetric : (gram m n x).transpose = gram m n x := by
   rw [Matrix.transpose_apply, entry, entry]
   exact Finset.sum_congr rfl fun _ _ => mul_comm _ _
 
+theorem diagonal_ordered (i : Fin n) :
+    gram m n x i i = Number.orderedSum
+      ((ArrayView1.iterator (fun k : Fin m => x k.val i.val)).map RealNumber.square) := by
+  unfold gram
+  rw [Matrix.of_apply, true_false_eq_dot, self_dot]
+
 theorem diagonal (i : Fin n) :
     gram m n x i i = ∑ k : Fin m, x k.val i.val ^ 2 := by
   simp only [entry, pow_two]

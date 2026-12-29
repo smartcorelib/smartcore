@@ -1,6 +1,7 @@
 module
 
 import Lean
+public import Smartcore.Arrays
 public import Smartcore.Indexing
 public import Smartcore.Matmul
 public import Smartcore.Gram
