@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `svm`: a fitted `SVR` no longer borrows the training data and the parameters, so it can be returned from a function or kept in a struct. The change is additive. On `wasm32`, `SVRParameters` is now saved with its kernel.
 
 ### Fixed
+- `algorithm`: `CoverTree` returns an error when a distance is not finite, for example when a value is `NaN` or infinite, and when it gets no points. This is the default search of `KNNClassifier`, `KNNRegressor` and `DBSCAN`. Before this change, an infinite distance overflowed the stack in `fit`, which ended the program. No points made `fit` panic. A `NaN` made the `predict` of `KNNClassifier` and `KNNRegressor` panic or was ignored, and `DBSCAN::predict` returned noise for it (#691).
 - `svm`: a saved `SVC`, `SVR` or `MultiClassSVC` can predict after loading, also on `wasm32`. Before this change, the kernel was not saved or not read back, so `predict` panicked for `SVC` and `SVR`, and `MultiClassSVC` could not be saved. An `SVR` saved by 0.4.2 or later now works. An older `SVC`, or an older `SVR` saved on `wasm32`, has no kernel, so loading it or `predict` returns an error: fit and save it again. A custom `Kernel` is not saved (#267).
 - `svm`: `SVC` and `SVR` return the error of a kernel that fails. Before this change, `fit` and `predict` could panic.
 

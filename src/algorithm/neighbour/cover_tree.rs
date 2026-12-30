@@ -77,6 +77,9 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
     /// Construct a cover tree.
     /// * `data` - vector of data points to search for.
     /// * `distance` - distance metric to use for searching. This function should extend [`Distance`](../../../math/distance/index.html) interface.
+    ///
+    /// Returns an error if there is no point, or if a distance is not finite, for example
+    /// because a value is NaN.
     pub fn new(data: Vec<T>, distance: D) -> Result<CoverTree<T, D>, Failed> {
         let base = 1.3f64;
         let root = Node {
@@ -95,7 +98,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             identical_excluded: false,
         };
 
-        tree.build_cover_tree();
+        tree.build_cover_tree()?;
 
         Ok(tree)
     }
@@ -116,7 +119,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
 
         let e = self.get_data_value(self.root.idx);
-        let mut d = self.distance.distance(e, p);
+        let mut d = self.finite_distance(e, p, FailedError::FindFailed)?;
 
         let mut current_cover_set: Vec<(f64, &Node)> = Vec::new();
         let mut zero_set: Vec<(f64, &Node)> = Vec::new();
@@ -147,7 +150,8 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                     if c == 0 {
                         d = par.0;
                     } else {
-                        d = self.distance.distance(self.get_data_value(child.idx), p);
+                        let e = self.get_data_value(child.idx);
+                        d = self.finite_distance(e, p, FailedError::FindFailed)?;
                     }
 
                     let upper_bound = if empty_heap {
@@ -186,7 +190,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
 
         if neighbors.len() > k {
-            neighbors.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            neighbors.sort_by(|a, b| a.1.total_cmp(&b.1));
         }
         Ok(neighbors.into_iter().take(k).collect())
     }
@@ -208,7 +212,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         let mut zero_set: Vec<(f64, &Node)> = Vec::new();
 
         let e = self.get_data_value(self.root.idx);
-        let mut d = self.distance.distance(e, p);
+        let mut d = self.finite_distance(e, p, FailedError::FindFailed)?;
         current_cover_set.push((d, &self.root));
 
         // See `find`: the root of a tree with one point has no children.
@@ -225,7 +229,8 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                     if c == 0 {
                         d = par.0;
                     } else {
-                        d = self.distance.distance(self.get_data_value(child.idx), p);
+                        let e = self.get_data_value(child.idx);
+                        d = self.finite_distance(e, p, FailedError::FindFailed)?;
                     }
 
                     if d <= radius + child.max_dist {
@@ -260,16 +265,18 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
     }
 
-    fn build_cover_tree(&mut self) {
+    fn build_cover_tree(&mut self) -> Result<(), Failed> {
         let mut point_set: Vec<DistanceSet> = Vec::new();
         let mut consumed_set: Vec<DistanceSet> = Vec::new();
 
-        let point = &self.data[0];
+        let Some(point) = self.data.first() else {
+            return Err(Failed::fit("the data has no points"));
+        };
         let idx = 0;
         let mut max_dist = -1f64;
 
         for i in 1..self.data.len() {
-            let dist = self.distance.distance(point, &self.data[i]);
+            let dist = self.finite_distance(point, &self.data[i], FailedError::FitFailed)?;
             let set = DistanceSet {
                 idx: i,
                 dist: vec![dist],
@@ -286,7 +293,8 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             self.get_scale(max_dist),
             &mut point_set,
             &mut consumed_set,
-        );
+        )?;
+        Ok(())
     }
 
     fn batch_insert(
@@ -296,9 +304,9 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         top_scale: i64,
         point_set: &mut Vec<DistanceSet>,
         consumed_set: &mut Vec<DistanceSet>,
-    ) -> Node {
+    ) -> Result<Node, Failed> {
         if point_set.is_empty() {
-            self.new_leaf(p)
+            Ok(self.new_leaf(p))
         } else {
             let max_dist = self.max(point_set);
             let next_scale = max_scale // bugfix i64::MIN - 1 causes overflow
@@ -315,22 +323,22 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                     children.push(leaf);
                     consumed_set.push(set);
                 }
-                Node {
+                Ok(Node {
                     idx: p,
                     max_dist: 0f64,
                     parent_dist: 0f64,
                     children,
                     _scale: 100,
-                }
+                })
             } else {
                 let mut far: Vec<DistanceSet> = Vec::new();
                 self.split(point_set, &mut far, max_scale);
 
-                let child = self.batch_insert(p, next_scale, top_scale, point_set, consumed_set);
+                let child = self.batch_insert(p, next_scale, top_scale, point_set, consumed_set)?;
 
                 if point_set.is_empty() {
                     point_set.append(&mut far);
-                    child
+                    Ok(child)
                 } else {
                     let mut children: Vec<Node> = vec![child];
                     let mut new_point_set: Vec<DistanceSet> = Vec::new();
@@ -346,13 +354,13 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                             &mut new_point_set,
                             self.get_data_value(set.idx),
                             max_scale,
-                        );
+                        )?;
                         self.dist_split(
                             &mut far,
                             &mut new_point_set,
                             self.get_data_value(set.idx),
                             max_scale,
-                        );
+                        )?;
 
                         let mut new_child = self.batch_insert(
                             set.idx,
@@ -360,7 +368,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                             top_scale,
                             &mut new_point_set,
                             &mut new_consumed_set,
-                        );
+                        )?;
                         new_child.parent_dist = new_dist;
 
                         consumed_set.push(set);
@@ -384,13 +392,13 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
 
                     point_set.append(&mut far);
 
-                    Node {
+                    Ok(Node {
                         idx: p,
                         max_dist: self.max(consumed_set),
                         parent_dist: 0f64,
                         children,
                         _scale: (top_scale - max_scale),
-                    }
+                    })
                 }
             }
         }
@@ -421,13 +429,12 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         new_point_set: &mut Vec<DistanceSet>,
         new_point: &T,
         max_scale: i64,
-    ) {
+    ) -> Result<(), Failed> {
         let fmax = self.get_cover_radius(max_scale);
         let mut new_set: Vec<DistanceSet> = Vec::new();
         for mut n in point_set.drain(0..) {
-            let new_dist = self
-                .distance
-                .distance(new_point, self.get_data_value(n.idx));
+            let point = self.get_data_value(n.idx);
+            let new_dist = self.finite_distance(new_point, point, FailedError::FitFailed)?;
             if new_dist <= fmax {
                 n.dist.push(new_dist);
                 new_point_set.push(n);
@@ -437,6 +444,20 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
 
         point_set.append(&mut new_set);
+        Ok(())
+    }
+
+    /// Every distance of the tree. A distance that is not finite is an error.
+    fn finite_distance(&self, a: &T, b: &T, error: FailedError) -> Result<f64, Failed> {
+        let distance = self.distance.distance(a, b);
+        if distance.is_finite() {
+            Ok(distance)
+        } else {
+            Err(Failed::because(
+                error,
+                "the distance between two points is not finite",
+            ))
+        }
     }
 
     fn get_cover_radius(&self, s: i64) -> f64 {
@@ -497,6 +518,10 @@ mod tests {
         let knn: Vec<usize> = knn.iter().map(|v| v.0).collect();
         assert_eq!(vec!(3, 4, 5), knn);
 
+        // 4 and 6 are equally far: one of them is left out, not 5
+        let knn = tree.find(&5, 2).unwrap();
+        assert_eq!((5, 1.0), (*knn[0].2, knn[1].1));
+
         let mut knn = tree.find_radius(&5, 2.0).unwrap();
         knn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let knn: Vec<i32> = knn.iter().map(|v| *v.2).collect();
@@ -528,6 +553,40 @@ mod tests {
         assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
         assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_rejects_no_points_and_distances_that_are_not_finite() {
+        let new = |data: &[f64]| {
+            let data = data.iter().map(|v| vec![*v]).collect();
+            CoverTree::new(data, Distances::euclidian())
+        };
+        assert!(new(&[]).is_err());
+
+        let data = [0.0, 1.0, 2.0, 3.0];
+        let trees = [new(&data[..1]).unwrap(), new(&data).unwrap()];
+        // the distance to 1e300 overflows
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
+            for row in 0..data.len() {
+                let mut data = data;
+                data[row] = value;
+                assert!(new(&data).is_err());
+            }
+            for tree in &trees {
+                assert!(tree.find(&vec![value], 1).is_err());
+                assert!(tree.find_radius(&vec![value], 1.0).is_err());
+            }
+        }
+
+        // only the distance between 1e154 and -1e154 overflows, not the one to the root
+        assert!(new(&[0.0, 1e154, -1e154]).is_err());
+        let tree = new(&[0.0, 1e154]).unwrap();
+        assert!(tree.find(&vec![-1e154], 2).is_err());
+        assert!(tree.find_radius(&vec![-1e154], 1.0).is_err());
+    }
+
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test
