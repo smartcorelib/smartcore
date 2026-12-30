@@ -6,11 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- `optimization`: `LBFGS::optimize` no longer computes the loss and the gradient twice at the same point. `LogisticRegression::fit` takes about half the time on the digits, satimage and letter datasets. Fitted models do not change.
+## [0.10.2] - Unreleased
 
-### Fixed
-- `optimization`: `LBFGS::optimize` returns the loss at the start point in `OptimizerResult::f_x` when it takes no step. Before this change, `f_x` was `NaN`.
+### Changed
+- `optimization`: `LBFGS::optimize` no longer computes the loss and the gradient twice at the same point. `LogisticRegression::fit` takes about half the time on the digits, satimage and letter datasets. Fitted models do not change. `OptimizerResult::f_x` is the loss at the start point when no step is taken. Before this change, it was `NaN`.
+- Updated the optional `lazymatrix` dependency from 0.16.2 to 0.17.0.
+- Enabled all features for documentation builds on docs.rs.
 
 ## [0.10.1] - 2026-12-29
 

@@ -37,7 +37,7 @@ Add to Cargo.toml:
 
 ```toml
 [dependencies]
-smartcore = "0.10.1"
+smartcore = "0.10.2"
 ```
 
 For the latest changes from the `main` branch:
@@ -55,7 +55,11 @@ Optional features (examples):
 
 Check Cargo.toml for available features and compatibility notes.
 
-## Compatibility in 0.10.1
+## Compatibility in 0.10.2
+
+The optional `lazymatrix` dependency now uses version 0.17.0.
+
+### Changes in 0.10.1
 
 `OneHotEncoder::transform` now rejects invalid categories. Retraining `SVC` with `f32` inputs can give different results because kernel values retain their full precision. Saved single-point `CoverTree` models work without retraining.
 
@@ -78,7 +82,7 @@ Integer distances now convert each input to `f64` before subtraction. Distinct i
 >
 > ```toml
 > [dependencies]
-> smartcore = { version = "0.10.1", features = ["datasets", "std_rand"] }
+> smartcore = { version = "0.10.2", features = ["datasets", "std_rand"] }
 > ```
 
 ## Quick start
