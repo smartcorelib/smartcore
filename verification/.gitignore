@@ -1,2 +1,3 @@
 /.lake/
+/kani/target/
 !/lake-manifest.json
