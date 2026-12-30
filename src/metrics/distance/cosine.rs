@@ -11,6 +11,9 @@
 //! A value of 0 indicates identical direction (parallel vectors), while larger values indicate
 //! greater angular separation.
 //!
+//! The cosine distance does not follow the triangle inequality, but its square root does: for two vectors of
+//! length 1, \\( \sqrt{2 d(x, y)} \\) is the Euclidean distance between them.
+//!
 //! Example:
 //!
 //! ```
@@ -33,6 +36,10 @@ use crate::linalg::basic::arrays::ArrayView1;
 use crate::numbers::basenum::Number;
 
 use super::Distance;
+
+/// Margin for the rounding error of a cosine distance. Near 0, the square root makes this error much larger: an error
+/// of 1e-16 in the distance becomes 1e-8. The square root of `d + margin` also follows the triangle inequality.
+const ROUNDING_MARGIN: f64 = 1e-12;
 
 /// Cosine distance is a measure of the angular dissimilarity between two non-zero vectors in n-space.
 /// It is defined as 1 minus the cosine similarity of the vectors.
@@ -106,6 +113,10 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Cosine<T> {
     fn distance(&self, x: &A, y: &A) -> f64 {
         let similarity = Cosine::cosine_similarity(x, y);
         1.0 - similarity
+    }
+
+    fn to_metric(&self, distance: f64) -> f64 {
+        (distance.max(0.0) + ROUNDING_MARGIN).sqrt()
     }
 }
 
@@ -231,5 +242,31 @@ mod tests {
 
         let dist: f64 = Cosine::new().distance(&vec![16i8, 16], &vec![-16i8, -16]);
         assert!((dist - 2.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cosine_to_metric_follows_triangle_inequality() {
+        // The grid contains the zero vector and vectors with the same direction.
+        let points: Vec<Vec<i32>> = (0..49).map(|i| vec![i / 7 - 3, i % 7 - 3]).collect();
+        let cosine = Cosine::new();
+        let metric = |a, b| {
+            let d: f64 = cosine.distance(a, b);
+            Distance::<Vec<i32>>::to_metric(&cosine, d)
+        };
+
+        for a in &points {
+            for b in &points {
+                for c in &points {
+                    assert!(
+                        metric(a, c) <= metric(a, b) + metric(b, c),
+                        "{a:?} {b:?} {c:?}"
+                    );
+                }
+            }
+        }
     }
 }
