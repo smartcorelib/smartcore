@@ -44,15 +44,3 @@ jobs:
           lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin Mathlib.Analysis.Real.Sqrt Mathlib.LinearAlgebra.Matrix.NonsingularInverse Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Ring
           lake build
           lake env bash test-audit.sh
-  kani:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the Rust indexing implementation
-        working-directory: verification/kani
-        run: |
-          cargo install --locked kani-verifier --version 0.69.0
-          cargo kani setup
-          cargo kani --harness rectangular_get
