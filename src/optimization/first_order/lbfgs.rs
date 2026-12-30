@@ -123,8 +123,8 @@ impl LBFGS {
     ) {
         self.two_loops(state);
 
-        df(&mut state.x_df_prev, &state.x);
-        state.x_f_prev = f(&state.x);
+        state.x_df_prev.copy_from(&state.x_df);
+        state.x_f_prev = state.x_f;
         state.x_prev.copy_from(&state.x);
 
         let df0 = state.x_df.dot(&state.s);
@@ -151,7 +151,7 @@ impl LBFGS {
         state.s.mul_scalar_mut(state.alpha);
         state.dx.copy_from(&state.s);
         state.x.add_mut(&state.dx);
-        state.x_f = f(&state.x);
+        state.x_f = ls_r.f_x;
         df(&mut state.x_df, &state.x);
     }
 
@@ -235,6 +235,7 @@ impl<T: FloatNumber + RealNumber> FirstOrderOptimizer<T> for LBFGS {
     ) -> OptimizerResult<T, X> {
         let mut state = self.init_state(x0);
 
+        state.x_f = f(x0);
         df(&mut state.x_df, x0);
 
         let g_converged = state.x_df.norm(f64::INFINITY) < self.g_atol;
@@ -512,6 +513,8 @@ impl LBFGS {
 
 #[cfg(test)]
 mod tests {
+    use core::cell::RefCell;
+
     use super::*;
     use crate::optimization::FunctionOrder;
     use crate::optimization::line_search::Backtracking;
@@ -541,6 +544,35 @@ mod tests {
         assert!((result.x[0] - 1.0).abs() < 1e-8);
         assert!((result.x[1] - 1.0).abs() < 1e-8);
         assert!(result.iterations <= 24);
+
+        // the start point is already the minimum
+        assert_eq!(optimizer.optimize(&f, &df, &vec![1., 1.], &ls).f_x, 0.0);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn lbfgs_evaluates_each_point_once() {
+        let (f_points, df_points) = (RefCell::new(vec![]), RefCell::new(vec![]));
+        let f = |x: &Vec<f64>| {
+            f_points.borrow_mut().push(x.clone());
+            (1.0 - x[0]).powf(2.) + 100.0 * (x[1] - x[0].powf(2.)).powf(2.)
+        };
+        let df = |g: &mut Vec<f64>, x: &Vec<f64>| {
+            df_points.borrow_mut().push(x.clone());
+            g[0] = -2. * (1. - x[0]) - 400. * (x[1] - x[0].powf(2.)) * x[0];
+            g[1] = 200. * (x[1] - x[0].powf(2.));
+        };
+
+        LBFGS::default().optimize(&f, &df, &vec![0., 0.], &Backtracking::default());
+
+        for points in [f_points.into_inner(), df_points.into_inner()] {
+            for (i, x) in points.iter().enumerate() {
+                assert!(!points[..i].contains(x), "evaluated twice at {x:?}");
+            }
+        }
     }
 
     #[cfg_attr(

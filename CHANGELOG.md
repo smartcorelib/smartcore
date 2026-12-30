@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `optimization`: `LBFGS::optimize` no longer computes the loss and the gradient twice at the same point, so `LogisticRegression::fit` takes about half the time. Fitted models do not change.
+
 ## [0.10.1] - 2026-12-29
 
 ### Added
