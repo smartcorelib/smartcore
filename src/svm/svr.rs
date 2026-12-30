@@ -241,6 +241,13 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
     pub fn predict(&self, x: &'a X) -> Result<Vec<T>, Failed> {
         match &self.instances {
             Some(_) => {
+                let kernel = self
+                    .parameters
+                    .as_ref()
+                    .and_then(|parameters| parameters.kernel.as_ref())
+                    .ok_or_else(|| {
+                        Failed::predict("the model was saved without its kernel, fit it again")
+                    })?;
                 let (n, _) = x.shape();
 
                 let mut y_hat: Vec<T> = Vec::<T>::zeros(n);
@@ -249,7 +256,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
                 for i in 0..n {
                     x_i.clear();
                     x_i.extend(x.get_row(i).iterator(0).copied());
-                    y_hat.set(i, self.predict_for_row(&x_i));
+                    y_hat.set(i, self.predict_for_row(&x_i, kernel)?);
                 }
 
                 Ok(y_hat)
@@ -260,26 +267,16 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
         }
     }
 
-    pub(crate) fn predict_for_row(&self, x: &[T]) -> T {
+    pub(crate) fn predict_for_row(&self, x: &[T], kernel: &Kernels) -> Result<T, Failed> {
         let mut f = self.b;
 
         let xi: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
         for i in 0..self.instances.as_ref().unwrap().len() {
             f += self.w.as_ref().unwrap()[i]
-                * T::from(
-                    self.parameters
-                        .as_ref()
-                        .unwrap()
-                        .kernel
-                        .as_ref()
-                        .unwrap()
-                        .apply(&xi, &self.instances.as_ref().unwrap()[i])
-                        .unwrap(),
-                )
-                .unwrap()
+                * T::from(kernel.apply(&xi, &self.instances.as_ref().unwrap()[i])?).unwrap()
         }
 
-        T::from(f).unwrap()
+        Ok(f)
     }
 }
 
@@ -745,6 +742,16 @@ mod tests {
         for loaded in [from_json, from_postcard] {
             assert_eq!(svr, loaded);
             assert_eq!(svr.predict(&x).unwrap(), loaded.predict(&x).unwrap());
+        }
+
+        let mut without_gamma = serde_json::to_value(&svr).unwrap();
+        let mut without_kernel = without_gamma.clone();
+        without_gamma["parameters"]["kernel"]["RBF"]["gamma"].take();
+        without_kernel["parameters"]["kernel"].take();
+        for json in [without_gamma, without_kernel] {
+            let loaded: SVR<'_, f64, DenseMatrix<f64>, Vec<f64>> =
+                serde_json::from_value(json).unwrap();
+            assert!(loaded.predict(&x).is_err());
         }
     }
 

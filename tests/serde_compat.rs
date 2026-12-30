@@ -172,4 +172,15 @@ fn v0_9_svc_was_saved_without_its_kernel() {
     let json = r#"{"classes":[0,1],"instances":[[1.0,2.0]],"w":[1.0],"b":0.0,"phantomdata":null}"#;
     let model: SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> = serde_json::from_str(json).unwrap();
     assert!(model.predict(&regression_x()).is_err());
+
+    let fields = (
+        Some((0, 1)),
+        Some(vec![vec![1.0, 2.0]]),
+        Some(vec![1.0]),
+        Some(0.0),
+    );
+    let bytes = postcard::to_allocvec(&fields).unwrap();
+    let model: Result<SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>>, _> =
+        postcard::from_bytes(&bytes);
+    assert!(model.is_err());
 }

@@ -618,7 +618,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
                 for i in 0..n {
                     row.clear();
                     row.extend(x.get_row(i).iterator(0).copied());
-                    let row_pred: TX = self.predict_for_row(&row, kernel);
+                    let row_pred: TX = self.predict_for_row(&row, kernel)?;
                     y_hat.set(i, row_pred);
                 }
 
@@ -640,7 +640,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
         }
     }
 
-    fn predict_for_row(&self, x: &[TX], kernel: &dyn Kernel) -> TX {
+    fn predict_for_row(&self, x: &[TX], kernel: &dyn Kernel) -> Result<TX, Failed> {
         let mut f = self.b.unwrap();
 
         let xi: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
@@ -649,10 +649,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
                 .iter()
                 .map(|e| e.to_f64().unwrap())
                 .collect();
-            f += self.w.as_ref().unwrap()[i] * TX::from(kernel.apply(&xi, &xj).unwrap()).unwrap();
+            f += self.w.as_ref().unwrap()[i] * TX::from(kernel.apply(&xi, &xj)?).unwrap();
         }
 
-        f
+        Ok(f)
     }
 }
 
@@ -1450,6 +1450,12 @@ mod tests {
             assert_eq!(svc, loaded);
             assert_eq!(svc.predict(&x).unwrap(), loaded.predict(&x).unwrap());
         }
+
+        let mut json = serde_json::to_value(&svc).unwrap();
+        json["kernel"]["RBF"]["gamma"].take();
+        let without_gamma: SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            serde_json::from_value(json).unwrap();
+        assert!(without_gamma.predict(&x).is_err());
     }
 
     #[cfg_attr(
