@@ -470,6 +470,22 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
+    fn predict_returns_an_error_for_nan() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0], &[1.1], &[1.2]]).unwrap();
+        let x_new = DenseMatrix::from_2d_array(&[&[f64::NAN]]).unwrap();
+        let parameters = DBSCANParameters::default()
+            .with_eps(0.5)
+            .with_min_samples(2);
+        let dbscan: DBSCAN<f64, i32, _, Vec<i32>, _> = DBSCAN::fit(&x, parameters).unwrap();
+
+        assert!(dbscan.predict(&x_new).is_err());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn predict_point_without_neighbors_is_noise() {
         let x = DenseMatrix::from_2d_array(&[
             &[1.0, 2.0],
