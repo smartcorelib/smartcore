@@ -356,6 +356,7 @@ struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y
     y: &'a Y,
     indices: Option<Vec<usize>>,
     parameters: &'a SVCParameters<TX, TY, X, Y>,
+    kernel: &'a dyn Kernel,
     classes: &'a (TY, TY),
     svmin: usize,
     svmax: usize,
@@ -538,12 +539,12 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
         let (n_samples, _) = x.shape();
 
         // Validate that a kernel has been defined in the parameters.
-        if parameters.kernel.is_none() {
-            return Err(Failed::because(
+        let kernel = parameters.kernel.as_deref().ok_or_else(|| {
+            Failed::because(
                 FailedError::ParametersError,
                 "kernel should be defined at this point, please use `with_kernel()`",
-            ));
-        }
+            )
+        })?;
 
         // Validate that the regularization parameter is positive.
         if parameters.c.is_nan() || parameters.c <= TX::zero() {
@@ -561,7 +562,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
         }
 
         let optimizer: Optimizer<'_, TX, TY, X, Y> =
-            Optimizer::new(x, y, indices, parameters, &classes);
+            Optimizer::new(x, y, indices, parameters, kernel, &classes);
 
         // Perform the optimization to find the support vectors, weight vector, and bias.
         // This is where the core SVM algorithm (e.g., SMO) would run.
@@ -575,10 +576,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
             w: Some(weight),        // The learned weight vector (for linear kernels).
             b: Some(b),             // The learned bias term.
             phantomdata: PhantomData, // Placeholder for type parameters not directly stored.
-            kernel: parameters
-                .kernel
-                .as_ref()
-                .and_then(|kernel| kernel.as_builtin().cloned()),
+            kernel: kernel.as_builtin().cloned(),
         })
     }
     /// Predicts estimated class labels from `x`
@@ -608,51 +606,38 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
     /// Evaluates the decision function for the rows in `x`
     /// * `x` - _KxM_ data where _K_ is number of observations and _M_ is number of features.
     pub fn decision_function(&self, x: &'a X) -> Result<Vec<TX>, Failed> {
-        match &self.classes {
-            Some(_) => {
-                let kernel = self.kernel()?;
-                let (n, _) = x.shape();
-                let mut y_hat: Vec<TX> = Array1::zeros(n);
-
-                let mut row = Vec::with_capacity(n);
-                for i in 0..n {
-                    row.clear();
-                    row.extend(x.get_row(i).iterator(0).copied());
-                    let row_pred: TX = self.predict_for_row(&row, kernel)?;
-                    y_hat.set(i, row_pred);
-                }
-
-                Ok(y_hat)
-            }
-            None => Err(Failed::predict(
+        let (Some(instances), Some(w), Some(b)) = (&self.instances, &self.w, self.b) else {
+            return Err(Failed::predict(
                 "'fit' should be called before calling 'decision_function'",
-            )),
+            ));
+        };
+        let kernel = self.kernel()?;
+
+        let (n, _) = x.shape();
+        let mut y_hat = Vec::with_capacity(n);
+        for i in 0..n {
+            let row: Vec<_> = x
+                .get_row(i)
+                .iterator(0)
+                .map(|e| e.to_f64().unwrap())
+                .collect();
+            let mut f = b;
+            for (instance, &w) in instances.iter().zip(w) {
+                let instance: Vec<_> = instance.iter().map(|e| e.to_f64().unwrap()).collect();
+                f += w * TX::from(kernel.apply(&row, &instance)?).unwrap();
+            }
+            y_hat.push(f);
         }
+
+        Ok(y_hat)
     }
 
     fn kernel(&self) -> Result<&dyn Kernel, Failed> {
-        match (&self.kernel, self.parameters) {
-            (Some(kernel), _) => Ok(kernel),
-            (None, Some(parameters)) => Ok(parameters.kernel.as_deref().unwrap()),
-            (None, None) => Err(Failed::predict(
-                "the model was saved without its kernel, fit it again",
-            )),
-        }
-    }
-
-    fn predict_for_row(&self, x: &[TX], kernel: &dyn Kernel) -> Result<TX, Failed> {
-        let mut f = self.b.unwrap();
-
-        let xi: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-        for i in 0..self.instances.as_ref().unwrap().len() {
-            let xj: Vec<_> = self.instances.as_ref().unwrap()[i]
-                .iter()
-                .map(|e| e.to_f64().unwrap())
-                .collect();
-            f += self.w.as_ref().unwrap()[i] * TX::from(kernel.apply(&xi, &xj)?).unwrap();
-        }
-
-        Ok(f)
+        self.kernel
+            .as_ref()
+            .map(|kernel| kernel as &dyn Kernel)
+            .or_else(|| self.parameters?.kernel.as_deref())
+            .ok_or_else(|| Failed::predict("the model was saved without its kernel, fit it again"))
     }
 }
 
@@ -718,6 +703,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         y: &'a Y,
         indices: Option<Vec<usize>>,
         parameters: &'a SVCParameters<TX, TY, X, Y>,
+        kernel: &'a dyn Kernel,
         classes: &'a (TY, TY),
     ) -> Optimizer<'a, TX, TY, X, Y> {
         let (n, _) = x.shape();
@@ -727,6 +713,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             y,
             indices,
             parameters,
+            kernel,
             classes,
             svmin: 0,
             svmax: 0,
@@ -758,7 +745,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 } as f64;
                 self.process(i, &x, y)?;
                 loop {
-                    self.reprocess(tol);
+                    self.reprocess(tol)?;
                     self.find_min_max_gradient();
                     if self.gmax - self.gmin < good_enough {
                         break;
@@ -767,7 +754,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             }
         }
 
-        self.finish();
+        self.finish()?;
 
         let mut support_vectors: Vec<Vec<TX>> = Vec::new();
         let mut w: Vec<TX> = Vec::new();
@@ -822,7 +809,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         for v in self.sv.iter() {
             let xi: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
             let xj: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k = self.parameters.kernel.as_ref().unwrap().apply(&xi, &xj)?;
+            let k = self.kernel.apply(&xi, &xj)?;
             g -= v.alpha * k;
         }
 
@@ -836,12 +823,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         }
 
         let x_f64: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-        let k_v = self
-            .parameters
-            .kernel
-            .as_ref()
-            .expect("Kernel should be defined at this point, use with_kernel() on parameters")
-            .apply(&x_f64, &x_f64)?;
+        let k_v = self.kernel.apply(&x_f64, &x_f64)?;
 
         self.sv.insert(
             0,
@@ -856,28 +838,29 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         );
 
         if y > 0.0 {
-            self.smo(None, Some(0), TX::zero());
+            self.smo(None, Some(0), TX::zero())?;
         } else {
-            self.smo(Some(0), None, TX::zero());
+            self.smo(Some(0), None, TX::zero())?;
         }
 
         Ok(true)
     }
 
-    fn reprocess(&mut self, tol: TX) -> bool {
-        let status = self.smo(None, None, tol);
+    fn reprocess(&mut self, tol: TX) -> Result<bool, Failed> {
+        let status = self.smo(None, None, tol)?;
         self.clean();
-        status
+        Ok(status)
     }
 
-    fn finish(&mut self) {
+    fn finish(&mut self) -> Result<(), Failed> {
         let mut max_iter = self.sv.len();
 
-        while self.smo(None, None, self.parameters.tol) && max_iter > 0 {
+        while self.smo(None, None, self.parameters.tol)? && max_iter > 0 {
             max_iter -= 1;
         }
 
         self.clean();
+        Ok(())
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -936,7 +919,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         &mut self,
         idx_1: Option<usize>,
         idx_2: Option<usize>,
-    ) -> Option<(usize, usize, f64)> {
+    ) -> Result<Option<(usize, usize, f64)>, Failed> {
         match (idx_1, idx_2) {
             (None, None) => {
                 if self.gmax > -self.gmin {
@@ -947,8 +930,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             }
             (Some(idx_1), None) => {
                 let sv1 = &self.sv[idx_1];
-                let mut idx_2 = None;
-                let mut k_v_12 = None;
+                let mut pair = None;
                 let km = sv1.k;
                 let gm = sv1.grad;
                 let mut best = 0f64;
@@ -957,13 +939,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     let v = &self.sv[i];
                     let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
                     let z = v.grad - gm;
-                    let k = self
-                        .parameters
-                        .kernel
-                        .as_ref()
-                        .unwrap()
-                        .apply(&xi, &xj)
-                        .unwrap();
+                    let k = self.kernel.apply(&xi, &xj)?;
                     let mut curv = km + v.k - 2f64 * k;
                     if curv <= 0f64 {
                         curv = self.tau.to_f64().unwrap();
@@ -973,44 +949,16 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                         let gain = z * mu;
                         if gain > best {
                             best = gain;
-                            idx_2 = Some(i);
-                            k_v_12 = Some(k);
+                            pair = Some((idx_1, i, k));
                         }
                     }
                 }
 
-                let xi: Vec<_> = self.sv[idx_1]
-                    .x
-                    .iter()
-                    .map(|e| e.to_f64().unwrap())
-                    .collect::<Vec<_>>();
-
-                idx_2.map(|idx_2| {
-                    (
-                        idx_1,
-                        idx_2,
-                        k_v_12.unwrap_or_else(|| {
-                            self.parameters
-                                .kernel
-                                .as_ref()
-                                .unwrap()
-                                .apply(
-                                    &xi,
-                                    &self.sv[idx_2]
-                                        .x
-                                        .iter()
-                                        .map(|e| e.to_f64().unwrap())
-                                        .collect::<Vec<_>>(),
-                                )
-                                .unwrap()
-                        }),
-                    )
-                })
+                Ok(pair)
             }
             (None, Some(idx_2)) => {
-                let mut idx_1 = None;
+                let mut pair = None;
                 let sv2 = &self.sv[idx_2];
-                let mut k_v_12 = None;
                 let km = sv2.k;
                 let gm = sv2.grad;
                 let mut best = 0f64;
@@ -1020,13 +968,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     let v = &self.sv[i];
                     let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
                     let z = gm - v.grad;
-                    let k = self
-                        .parameters
-                        .kernel
-                        .as_ref()
-                        .unwrap()
-                        .apply(&xi, &xj)
-                        .unwrap();
+                    let k = self.kernel.apply(&xi, &xj)?;
                     let mut curv = km + v.k - 2f64 * k;
                     if curv <= 0f64 {
                         curv = self.tau.to_f64().unwrap();
@@ -1037,66 +979,31 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                         let gain = z * mu;
                         if gain > best {
                             best = gain;
-                            idx_1 = Some(i);
-                            k_v_12 = Some(k);
+                            pair = Some((i, idx_2, k));
                         }
                     }
                 }
 
-                let xj: Vec<_> = self.sv[idx_2]
+                Ok(pair)
+            }
+            (Some(idx_1), Some(idx_2)) => {
+                let xi = self.sv[idx_1]
                     .x
                     .iter()
                     .map(|e| e.to_f64().unwrap())
                     .collect();
-
-                idx_1.map(|idx_1| {
-                    (
-                        idx_1,
-                        idx_2,
-                        k_v_12.unwrap_or_else(|| {
-                            self.parameters
-                                .kernel
-                                .as_ref()
-                                .unwrap()
-                                .apply(
-                                    &self.sv[idx_1]
-                                        .x
-                                        .iter()
-                                        .map(|e| e.to_f64().unwrap())
-                                        .collect::<Vec<_>>(),
-                                    &xj,
-                                )
-                                .unwrap()
-                        }),
-                    )
-                })
+                let xj = self.sv[idx_2]
+                    .x
+                    .iter()
+                    .map(|e| e.to_f64().unwrap())
+                    .collect();
+                Ok(Some((idx_1, idx_2, self.kernel.apply(&xi, &xj)?)))
             }
-            (Some(idx_1), Some(idx_2)) => Some((
-                idx_1,
-                idx_2,
-                self.parameters
-                    .kernel
-                    .as_ref()
-                    .unwrap()
-                    .apply(
-                        &self.sv[idx_1]
-                            .x
-                            .iter()
-                            .map(|e| e.to_f64().unwrap())
-                            .collect::<Vec<_>>(),
-                        &self.sv[idx_2]
-                            .x
-                            .iter()
-                            .map(|e| e.to_f64().unwrap())
-                            .collect::<Vec<_>>(),
-                    )
-                    .unwrap(),
-            )),
         }
     }
 
-    fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>, tol: TX) -> bool {
-        match self.select_pair(idx_1, idx_2) {
+    fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>, tol: TX) -> Result<bool, Failed> {
+        match self.select_pair(idx_1, idx_2)? {
             Some((idx_1, idx_2, k_v_12)) => {
                 let mut curv = self.sv[idx_1].k + self.sv[idx_2].k - 2f64 * k_v_12;
                 if curv <= 0f64 {
@@ -1125,15 +1032,15 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                     }
                 }
 
-                self.update(idx_1, idx_2, TX::from(step).unwrap());
+                self.update(idx_1, idx_2, TX::from(step).unwrap())?;
 
-                self.gmax - self.gmin > tol
+                Ok(self.gmax - self.gmin > tol)
             }
-            None => false,
+            None => Ok(false),
         }
     }
 
-    fn update(&mut self, v1: usize, v2: usize, step: TX) {
+    fn update(&mut self, v1: usize, v2: usize, step: TX) -> Result<(), Failed> {
         self.sv[v1].alpha -= step.to_f64().unwrap();
         self.sv[v2].alpha += step.to_f64().unwrap();
 
@@ -1141,30 +1048,21 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         let xi_v2: Vec<_> = self.sv[v2].x.iter().map(|e| e.to_f64().unwrap()).collect();
         for i in 0..self.sv.len() {
             let xj: Vec<_> = self.sv[i].x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k2 = self
-                .parameters
-                .kernel
-                .as_ref()
-                .unwrap()
-                .apply(&xi_v2, &xj)
-                .unwrap();
-            let k1 = self
-                .parameters
-                .kernel
-                .as_ref()
-                .unwrap()
-                .apply(&xi_v1, &xj)
-                .unwrap();
+            let k2 = self.kernel.apply(&xi_v2, &xj)?;
+            let k1 = self.kernel.apply(&xi_v1, &xj)?;
             self.sv[i].grad -= step.to_f64().unwrap() * (k2 - k1);
         }
 
         self.recalculate_minmax_grad = true;
         self.find_min_max_gradient();
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use core::cell::Cell;
+
     use num::ToPrimitive;
 
     use super::*;
@@ -1451,11 +1349,20 @@ mod tests {
             assert_eq!(svc.predict(&x).unwrap(), loaded.predict(&x).unwrap());
         }
 
-        let mut json = serde_json::to_value(&svc).unwrap();
-        json["kernel"]["RBF"]["gamma"].take();
-        let without_gamma: SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> =
-            serde_json::from_value(json).unwrap();
-        assert!(without_gamma.predict(&x).is_err());
+        for part in [
+            "/classes",
+            "/instances",
+            "/w",
+            "/b",
+            "/kernel",
+            "/kernel/RBF/gamma",
+        ] {
+            let mut json = serde_json::to_value(&svc).unwrap();
+            json.pointer_mut(part).unwrap().take();
+            let incomplete: SVC<'_, f64, i32, DenseMatrix<f64>, Vec<i32>> =
+                serde_json::from_value(json).unwrap();
+            assert!(incomplete.predict(&x).is_err(), "without {part}");
+        }
     }
 
     #[cfg_attr(
@@ -1477,13 +1384,19 @@ mod tests {
         assert_eq!(loaded.predict(&x).unwrap(), [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
     }
 
+    /// The linear kernel, but it fails after `calls` calls.
     #[derive(Debug)]
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-    struct CustomKernel;
+    struct CustomKernel {
+        calls: Cell<usize>,
+    }
 
     #[cfg_attr(all(feature = "serde", not(target_arch = "wasm32")), typetag::serde)]
     impl Kernel for CustomKernel {
         fn apply(&self, x_i: &Vec<f64>, x_j: &Vec<f64>) -> Result<f64, Failed> {
+            let calls = self.calls.get().checked_sub(1);
+            self.calls
+                .set(calls.ok_or_else(|| Failed::fit("no calls left"))?);
             Kernels::Linear.apply(x_i, x_j)
         }
     }
@@ -1493,13 +1406,22 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    fn svc_fit_predict_custom_kernel() {
+    fn svc_custom_kernel_can_fail_at_any_call() {
         let x = DenseMatrix::from_2d_array(&[&[0.0], &[1.0], &[4.0], &[5.0]]).unwrap();
         let y = vec![-1, -1, 1, 1];
-        let parameters = SVCParameters::default().with_kernel(CustomKernel);
-        let svc = SVC::fit(&x, &y, &parameters).unwrap();
 
-        assert_eq!(svc.predict(&x).unwrap(), [-1.0, -1.0, 1.0, 1.0]);
+        for calls in (0..).map(Cell::new) {
+            let parameters = SVCParameters::default()
+                .with_kernel(CustomKernel { calls })
+                .with_seed(Some(1));
+            match SVC::fit(&x, &y, &parameters).and_then(|svc| svc.predict(&x)) {
+                Err(error) => assert_eq!(error, Failed::fit("no calls left")),
+                Ok(y_hat) => {
+                    assert_eq!(y_hat, [-1.0, -1.0, 1.0, 1.0]);
+                    break;
+                }
+            }
+        }
     }
 
     #[cfg_attr(
