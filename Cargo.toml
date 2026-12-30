@@ -34,6 +34,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 ordered-float = "5.1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Enabled by the `std` feature for `Kernel` trait-object serialization with serde.
 typetag = { version = "0.2", optional = true }
 
 [features]
@@ -51,13 +52,14 @@ default = ["std"]
 # an opt-in gate for code that does file or stream IO through `std::fs` and
 # `std::io`: the `readers` module and the internal dataset file writes
 # (`serialize_data`). Builds with `default-features = false` must enable `std`
-# to get `readers`.
-std = ["ndarray?/std"]
+# to get `readers`. `std` also enables `typetag` on non-wasm targets for
+# `Kernel` trait-object serialization when `serde` is enabled.
+std = ["ndarray?/std", "dep:typetag"]
 
 # Enable serde Serialize/Deserialize for models and related types.
 # The `readers` module needs both `serde` and `std`.
-# Also enables typetag on non-wasm targets for trait object serialization.
-serde = ["dep:serde", "dep:typetag"]
+# Kernel trait-object serialization also needs `std` (typetag) on non-wasm targets.
+serde = ["dep:serde"]
 
 # Optional bindings for the ndarray crate (DenseMatrix <-> ndarray).
 ndarray-bindings = ["dep:ndarray"]

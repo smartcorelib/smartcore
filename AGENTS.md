@@ -46,7 +46,7 @@ cargo doc --no-deps --open
 Key features defined in `Cargo.toml`:
 
 - `ndarray-bindings` — optional `ndarray` integration.
-- `serde` — serialization support (also pulls in `typetag`).
+- `serde` — serialization support. On non-wasm32 targets, `std` also enables `typetag` for kernel trait-object serialization.
 - `datasets` — built-in sample datasets; implies `serde` only. Since 0.7.0 it does not imply `std_rand` (breaking change, #416). Enable `std_rand` together with `datasets` to seed the generators from OS entropy.
 - `std_rand` — enables standard RNG facilities in `rand`.
 - `js` — for `wasm32-unknown-unknown` in-browser usage.

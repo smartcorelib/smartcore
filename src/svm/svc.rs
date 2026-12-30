@@ -289,6 +289,22 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
     }
 }
 
+#[cfg(all(feature = "serde", any(target_arch = "wasm32", not(feature = "std"))))]
+fn serialize_kernel_without_typetag<S>(
+    kernel: &Option<Box<dyn Kernel>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    match kernel {
+        Some(_) => Err(serde::ser::Error::custom(
+            "SVCParameters.kernel cannot be serialized because typetag is not available; enable the std feature on a non-wasm32 target to serialize the kernel",
+        )),
+        None => serializer.serialize_none(),
+    }
+}
+
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 /// SVC Parameters
@@ -301,9 +317,17 @@ pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX
     /// Tolerance for stopping criterion.
     pub tol: TX,
     /// The kernel function.
+    ///
+    /// On `wasm32` or without the `std` feature, `typetag` is not available,
+    /// so serializing `SVCParameters` with a kernel set returns an error and
+    /// deserializing leaves this field as `None`.
     #[cfg_attr(
-        all(feature = "serde", target_arch = "wasm32"),
-        serde(skip_serializing, skip_deserializing)
+        all(feature = "serde", any(target_arch = "wasm32", not(feature = "std"))),
+        serde(
+            skip_deserializing,
+            serialize_with = "serialize_kernel_without_typetag",
+            skip_serializing_if = "Option::is_none"
+        )
     )]
     pub kernel: Option<Box<dyn Kernel>>,
     /// Unused parameter.
@@ -1644,5 +1668,49 @@ mod tests {
             assert_eq!(SVC::fit(&x, &y, &parameters).err(), expected, "C = {c}");
             assert_eq!(MultiClassSVC::fit(&x, &y, &parameters).err(), expected);
         }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(all(feature = "serde", any(target_arch = "wasm32", not(feature = "std"))))]
+    fn svc_parameters_serde_errors_when_kernel_cannot_be_serialized() {
+        let params: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            SVCParameters::default().with_kernel(Kernels::linear());
+        let err = serde_json::to_string(&params).unwrap_err();
+        assert!(err.to_string().contains("kernel"));
+
+        let params_without_kernel: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            SVCParameters::default().with_c(2.5);
+        let json = serde_json::to_string(&params_without_kernel).unwrap();
+        assert!(!json.contains("kernel"));
+        let restored: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.c, 2.5);
+        assert!(restored.kernel.is_none());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(all(feature = "serde", feature = "std", not(target_arch = "wasm32")))]
+    fn svc_parameters_serde_roundtrips_kernel_with_std() {
+        let params: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> = SVCParameters::default()
+            .with_kernel(Kernels::linear())
+            .with_c(2.5);
+        let json = serde_json::to_string(&params).unwrap();
+        assert!(json.contains("kernel"));
+        let restored: SVCParameters<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+            serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.c, 2.5);
+        let kernel = restored.kernel.expect("kernel should roundtrip");
+        assert_eq!(
+            kernel.apply(&vec![1.0, 2.0], &vec![3.0, 4.0]).unwrap(),
+            11.0
+        );
     }
 }

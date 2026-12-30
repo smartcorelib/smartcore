@@ -817,4 +817,18 @@ mod tests {
             assert!((p - t).abs() <= 0.1 + 1e-2, "predicted {p} for target {t}");
         }
     }
+
+    #[test]
+    #[cfg(all(feature = "serde", not(feature = "std"), not(target_arch = "wasm32")))]
+    fn svr_parameters_serde_preserves_kernel_without_std() {
+        let params: SVRParameters<f64> = SVRParameters::default()
+            .with_c(2.5)
+            .with_tol(1e-4)
+            .with_kernel(Kernels::rbf().with_gamma(0.7));
+        let json = serde_json::to_string(&params).unwrap();
+        let restored: SVRParameters<f64> = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.c, 2.5);
+        assert_eq!(restored.tol, 1e-4);
+        assert_eq!(restored.kernel, Some(Kernels::rbf().with_gamma(0.7)));
+    }
 }
