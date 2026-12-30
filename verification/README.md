@@ -12,7 +12,7 @@ Install [Elan](https://github.com/leanprover/elan). From the repository root:
 ```sh
 shasum -a 256 -c verification/sources.sha256
 cd verification
-lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin
+lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin Mathlib.Analysis.Real.Sqrt Mathlib.LinearAlgebra.Matrix.NonsingularInverse Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Ring
 lake build
 lake env bash test-audit.sh
 ```
@@ -119,6 +119,25 @@ the full product with Mathlib's transpose product over the real numbers.
 The remaining results cover the shape, individual entries, symmetry,
 diagonal sums of squares and empty dimensions. They do not cover lazy
 normalisation, a triangular optimisation or IEEE 754 arithmetic.
+
+## Regression summary scope
+
+`Smartcore/Summary.lean` models `LinearRegression::summary` in
+`src/linear/linear_regression.rs` over the real numbers.
+`tss_eq_ess_add_rss` proves that the total sum of squares is the explained
+plus the residual sum of squares. `r2_eq_ess_div_tss` gives the same result
+for R². Both theorems assume the normal equations: the residuals are
+orthogonal to each feature and to the intercept column. Rust checks this
+condition only up to a tolerance. The model does not include the adjusted
+R² and the statistics of the intercept.
+
+`fStatistic_eq_tStatistic_sq` proves that the F-statistic is the square of
+the t-statistic for one predictor. The model defines a standard error with
+the inverse of `AᵀA`, where `A = [X, 1]`. Rust calculates the same diagonal
+from the centered features. No proof connects the Rust calculation, with its
+SVD and column scales, to the model. For one predictor, `gram_inverse_one`
+proves that the diagonal element is `1 / sxx`, where `sxx` is the sum of the
+squared deviations of the predictor. The proofs do not cover rounding errors.
 
 ## Extraction assessment
 
