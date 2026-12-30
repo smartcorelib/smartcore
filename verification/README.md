@@ -30,27 +30,14 @@ for unrelated edits. A match alone does not prove semantic equivalence.
 Keep these checks separate from normal Rust builds. `cargo package --list`
 must contain no `verification/` files.
 
-## Optional Rust check
+## Rust implementation checks
 
-Use Kani 0.69.0 locally or select the manual verification workflow once
-it is on the default branch. Neither proof job needs to be a required
-branch check. From the repository root:
-
-```sh
-cd verification/kani
-cargo test
-cargo install --locked kani-verifier --version 0.69.0
-cargo kani setup
-cargo kani --harness rectangular_get
-```
-
-The separate crate calls the production `DenseMatrix::new` and `get`.
-Kani selects a symbolic layout and any valid coordinate in a fixed 2 by 3
-matrix of six distinct bytes. The expected values use a nested array,
-independent of the storage offset formula. The ordinary test enumerates
-the same 12 cases. This check can detect an incorrect stride even after
-a hash update. It does not prove arbitrary Rust shapes, connect the Rust
-and Lean semantics, or check floating-point Gram products.
+Lean 4 is the sole formal verification framework. Its proofs apply to
+the models under their stated assumptions. Review changes to the Rust
+implementation against these models and test numerical behaviour in Rust.
+For example, `cargo test rectangular_get_both_layouts` checks all 12
+coordinate and layout combinations for a 2 by 3 matrix against a fixture
+independent of the storage offset formula.
 
 ## Verification order
 

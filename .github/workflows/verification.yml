@@ -41,15 +41,3 @@ jobs:
         run: |
           elan toolchain install "$(cat lean-toolchain)"
           lake build
-  kani:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the Rust indexing implementation
-        working-directory: verification/kani
-        run: |
-          cargo install --locked kani-verifier --version 0.69.0
-          cargo kani setup
-          cargo kani --harness rectangular_get
