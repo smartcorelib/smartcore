@@ -545,8 +545,12 @@ mod tests {
         assert!((result.x[1] - 1.0).abs() < 1e-8);
         assert!(result.iterations <= 24);
 
-        // the start point is already the minimum
-        assert_eq!(optimizer.optimize(&f, &df, &vec![1., 1.], &ls).f_x, 0.0);
+        // without a step, the loss is the one at the start point
+        let optimizer = LBFGS {
+            max_iter: 0,
+            ..Default::default()
+        };
+        assert_eq!(optimizer.optimize(&f, &df, &x0, &ls).f_x, 1.0);
     }
 
     #[cfg_attr(
