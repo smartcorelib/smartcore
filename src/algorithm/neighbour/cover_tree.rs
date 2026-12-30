@@ -77,6 +77,9 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
     /// Construct a cover tree.
     /// * `data` - vector of data points to search for.
     /// * `distance` - distance metric to use for searching. This function should extend [`Distance`](../../../math/distance/index.html) interface.
+    ///
+    /// Returns an error if there is no point, or if a distance is not finite, for example
+    /// because a value is NaN.
     pub fn new(data: Vec<T>, distance: D) -> Result<CoverTree<T, D>, Failed> {
         let base = 1.3f64;
         let root = Node {
@@ -95,7 +98,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             identical_excluded: false,
         };
 
-        tree.build_cover_tree();
+        tree.build_cover_tree()?;
 
         Ok(tree)
     }
@@ -117,6 +120,12 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
 
         let e = self.get_data_value(self.root.idx);
         let mut d = self.distance.distance(e, p);
+        if !d.is_finite() {
+            return Err(Failed::because(
+                FailedError::FindFailed,
+                "the distance to a sample is not finite",
+            ));
+        }
 
         let mut current_cover_set: Vec<(f64, &Node)> = Vec::new();
         let mut zero_set: Vec<(f64, &Node)> = Vec::new();
@@ -186,7 +195,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
 
         if neighbors.len() > k {
-            neighbors.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+            neighbors.sort_by(|a, b| a.1.total_cmp(&b.1));
         }
         Ok(neighbors.into_iter().take(k).collect())
     }
@@ -260,16 +269,23 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
     }
 
-    fn build_cover_tree(&mut self) {
+    fn build_cover_tree(&mut self) -> Result<(), Failed> {
         let mut point_set: Vec<DistanceSet> = Vec::new();
         let mut consumed_set: Vec<DistanceSet> = Vec::new();
 
-        let point = &self.data[0];
+        let Some(point) = self.data.first() else {
+            return Err(Failed::fit("the data has no points"));
+        };
         let idx = 0;
         let mut max_dist = -1f64;
 
         for i in 1..self.data.len() {
             let dist = self.distance.distance(point, &self.data[i]);
+            if !dist.is_finite() {
+                return Err(Failed::fit(
+                    "the distance between two samples is not finite",
+                ));
+            }
             let set = DistanceSet {
                 idx: i,
                 dist: vec![dist],
@@ -287,6 +303,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
             &mut point_set,
             &mut consumed_set,
         );
+        Ok(())
     }
 
     fn batch_insert(
@@ -497,6 +514,10 @@ mod tests {
         let knn: Vec<usize> = knn.iter().map(|v| v.0).collect();
         assert_eq!(vec!(3, 4, 5), knn);
 
+        // 4 and 6 are equally far: one of them is left out, not 5
+        let knn = tree.find(&5, 2).unwrap();
+        assert_eq!((5, 1.0), (*knn[0].2, knn[1].1));
+
         let mut knn = tree.find_radius(&5, 2.0).unwrap();
         knn.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         let knn: Vec<i32> = knn.iter().map(|v| *v.2).collect();
@@ -528,6 +549,27 @@ mod tests {
         assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
         assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_rejects_no_points_and_distances_that_are_not_finite() {
+        let data = vec![vec![0.0], vec![1.0], vec![2.0], vec![3.0]];
+        let tree = CoverTree::new(data.clone(), Distances::euclidian()).unwrap();
+        assert!(CoverTree::new(data[..0].to_vec(), Distances::euclidian()).is_err());
+
+        // the distance to 1e300 overflows
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300] {
+            for row in 0..data.len() {
+                let mut data = data.clone();
+                data[row][0] = value;
+                assert!(CoverTree::new(data, Distances::euclidian()).is_err());
+            }
+            assert!(tree.find(&vec![value], 1).is_err());
+        }
+    }
+
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test
