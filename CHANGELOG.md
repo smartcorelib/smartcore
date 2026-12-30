@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `svm`: a saved `SVC`, `SVR` or `MultiClassSVC` can predict after loading, also on `wasm32`. Before this change, the kernel was not saved or not read back, so `predict` panicked for `SVC` and `SVR`, and `MultiClassSVC` could not be saved. An `SVR` saved by 0.4.2 or later now works. An older `SVC`, or an older `SVR` saved on `wasm32`, has no kernel, so loading it or `predict` returns an error: fit and save it again. A custom `Kernel` is not saved (#267).
+- `svm`: `SVC` and `SVR` return the error of a kernel that fails. Before this change, `fit` and `predict` could panic.
 
 ## [0.10.1] - 2026-12-29
 
