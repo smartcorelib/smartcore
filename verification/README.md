@@ -14,21 +14,56 @@ shasum -a 256 -c verification/sources.sha256
 cd verification
 lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin Mathlib.Analysis.Real.Sqrt Mathlib.LinearAlgebra.Matrix.NonsingularInverse Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Ring
 lake build
+lake env bash test-audit.sh
 ```
 
 Lake uses the pinned Lean toolchain and dependency manifest. The root
-`Smartcore.lean` imports each proof module. Warnings are errors. The root
-checks transitive axiom dependencies of public `Smartcore` theorems with
+`Smartcore.lean` imports each proof module. Warnings are errors. The
+default Lake target, `Audit.lean`, uses an ordinary import to access the
+proof bodies. Adding a `module` header to the audit can hide dependencies
+of imported theorems. `lake build Smartcore` alone skips the audit.
+The audit checks transitive dependencies of public `Smartcore` theorems with
 `Lean.collectAxioms`. Only `propext`, `Classical.choice` and `Quot.sound`
 are permitted. To inspect a theorem, use `#print axioms Smartcore.get_safe`
 in a Lean file that imports `Smartcore`.
 
-CI checks whole-file hashes. If a file changes, compare the new Rust code
+The audit rejects an empty scan and reports counts by source module.
+Counts include Lean-generated theorem declarations. CI also checks that
+each `Smartcore/*.lean` file contributes a theorem. Keep public theorems
+under the `Smartcore` namespace. `test-audit.sh` imports a temporary
+module with a forbidden axiom behind a private helper and verifies the
+specific failure. It also checks that an empty import list fails. Neither
+test changes the tracked proof files.
+
+CI reports whole-file hash changes as warnings and still runs Lean.
+If a file changes, compare the new Rust code
 with the model, adjust the proof if needed, then update the affected hash
 and record the reviewed revision. A hash mismatch signals a review, even
 for unrelated edits. A match alone does not prove semantic equivalence.
 Keep these checks separate from normal Rust builds. `cargo package --list`
 must contain no `verification/` files.
+
+## Optional Rust check
+
+Use Kani 0.69.0 locally or select the manual verification workflow once
+it is on the default branch. Neither proof job needs to be a required
+branch check. From the repository root:
+
+```sh
+cd verification/kani
+cargo test
+cargo install --locked kani-verifier --version 0.69.0
+cargo kani setup
+cargo kani --harness rectangular_get
+```
+
+The separate crate calls the production `DenseMatrix::new` and `get`.
+Kani selects a symbolic layout and any valid coordinate in a fixed 2 by 3
+matrix of six distinct bytes. The expected values use a nested array,
+independent of the storage offset formula. The ordinary test enumerates
+the same 12 cases. This check can detect an incorrect stride even after
+a hash update. It does not prove arbitrary Rust shapes, connect the Rust
+and Lean semantics, or check floating-point Gram products.
 
 ## Verification order
 
