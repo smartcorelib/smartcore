@@ -1,5 +1,5 @@
 name = "smartcoreVerification"
-defaultTargets = ["Smartcore"]
+defaultTargets = ["Audit"]
 
 [leanOptions]
 warningAsError = true
@@ -11,3 +11,6 @@ rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 
 [[lean_lib]]
 name = "Smartcore"
+
+[[lean_lib]]
+name = "Audit"

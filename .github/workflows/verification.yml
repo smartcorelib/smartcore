@@ -9,6 +9,7 @@ on:
       - 'src/linalg/basic/arrays.rs'
       - 'src/linalg/basic/matrix.rs'
       - 'src/linear/lasso_optimizer.rs'
+      - 'src/linear/linear_regression.rs'
   workflow_dispatch:
 
 permissions:
@@ -40,4 +41,6 @@ jobs:
         working-directory: verification
         run: |
           elan toolchain install "$(cat lean-toolchain)"
+          lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin Mathlib.Analysis.Real.Sqrt Mathlib.LinearAlgebra.Matrix.NonsingularInverse Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Ring
           lake build
+          lake env bash test-audit.sh
