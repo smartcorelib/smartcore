@@ -77,7 +77,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{PredictorBorrow, SupervisedEstimatorBorrow};
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::{Array1, Array2, MutArray};
+use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 
@@ -85,7 +85,7 @@ use crate::svm::{Kernel, Kernels};
 
 /// SVR Parameters
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[must_use]
 pub struct SVRParameters<T: Number + FloatNumber + PartialOrd> {
     /// Epsilon in the epsilon-SVR model.
@@ -95,23 +95,20 @@ pub struct SVRParameters<T: Number + FloatNumber + PartialOrd> {
     /// Tolerance for stopping criterion.
     pub tol: T,
     /// The kernel function.
-    #[cfg_attr(
-        all(feature = "serde", target_arch = "wasm32"),
-        serde(skip_serializing, skip_deserializing)
-    )]
     pub kernel: Option<Kernels>,
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
 /// Epsilon-Support Vector Regression
+///
+/// A fitted model borrows nothing, so it can be kept as `SVR<'static, ..>`.
 pub struct SVR<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> {
     instances: Option<Vec<Vec<f64>>>,
-    #[cfg_attr(feature = "serde", serde(skip_deserializing))]
-    parameters: Option<&'a SVRParameters<T>>,
+    parameters: Option<SVRParameters<T>>,
     w: Option<Vec<T>>,
     b: T,
-    phantom: PhantomData<(X, Y)>,
+    phantom: PhantomData<(&'a T, X, Y)>,
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -128,7 +125,7 @@ struct SupportVector<T> {
 struct Optimizer<'a, T: Number + FloatNumber + PartialOrd> {
     tol: T,
     c: T,
-    parameters: Option<&'a SVRParameters<T>>,
+    kernel: &'a Kernels,
     svmin: usize,
     svmax: usize,
     gmin: T,
@@ -210,11 +207,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
     /// * `y` - target values
     /// * `kernel` - the kernel function
     /// * `parameters` - optional parameters, use `Default::default()` to set parameters to default values.
-    pub fn fit(
-        x: &'a X,
-        y: &'a Y,
-        parameters: &'a SVRParameters<T>,
-    ) -> Result<SVR<'a, T, X, Y>, Failed> {
+    pub fn fit(x: &X, y: &Y, parameters: &SVRParameters<T>) -> Result<SVR<'a, T, X, Y>, Failed> {
         let (n, _) = x.shape();
 
         if n != y.shape() {
@@ -223,20 +216,20 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
             ));
         }
 
-        if parameters.kernel.is_none() {
-            return Err(Failed::because(
+        let kernel = parameters.kernel.as_ref().ok_or_else(|| {
+            Failed::because(
                 FailedError::ParametersError,
                 "kernel should be defined at this point, please use `with_kernel()`",
-            ));
-        }
+            )
+        })?;
 
-        let optimizer: Optimizer<'a, T> = Optimizer::new(x, y, parameters)?;
+        let optimizer = Optimizer::new(x, y, parameters, kernel)?;
 
-        let (support_vectors, weight, b) = optimizer.smo();
+        let (support_vectors, weight, b) = optimizer.smo()?;
 
         Ok(SVR {
             instances: Some(support_vectors),
-            parameters: Some(parameters),
+            parameters: Some(parameters.clone()),
             w: Some(weight),
             b,
             phantom: PhantomData,
@@ -246,47 +239,35 @@ impl<'a, T: Number + FloatNumber + PartialOrd, X: Array2<T>, Y: Array1<T>> SVR<'
     /// Predict target values from `x`
     /// * `x` - _KxM_ data where _K_ is number of observations and _M_ is number of features.
     pub fn predict(&self, x: &'a X) -> Result<Vec<T>, Failed> {
-        match &self.instances {
-            Some(_) => {
-                let (n, _) = x.shape();
-
-                let mut y_hat: Vec<T> = Vec::<T>::zeros(n);
-
-                let mut x_i = Vec::with_capacity(n);
-                for i in 0..n {
-                    x_i.clear();
-                    x_i.extend(x.get_row(i).iterator(0).copied());
-                    y_hat.set(i, self.predict_for_row(&x_i));
-                }
-
-                Ok(y_hat)
-            }
-            None => Err(Failed::predict(
+        let (Some(instances), Some(w)) = (&self.instances, &self.w) else {
+            return Err(Failed::predict(
                 "'fit' should be called before calling 'predict'",
-            )),
+            ));
+        };
+        let kernel = self
+            .parameters
+            .as_ref()
+            .and_then(|parameters| parameters.kernel.as_ref())
+            .ok_or_else(|| {
+                Failed::predict("the model was saved without its kernel, fit it again")
+            })?;
+
+        let (n, _) = x.shape();
+        let mut y_hat = Vec::with_capacity(n);
+        for i in 0..n {
+            let row = x
+                .get_row(i)
+                .iterator(0)
+                .map(|e| e.to_f64().unwrap())
+                .collect();
+            let mut f = self.b;
+            for (instance, &w) in instances.iter().zip(w) {
+                f += w * T::from(kernel.apply(&row, instance)?).unwrap();
+            }
+            y_hat.push(f);
         }
-    }
 
-    pub(crate) fn predict_for_row(&self, x: &[T]) -> T {
-        let mut f = self.b;
-
-        let xi: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-        for i in 0..self.instances.as_ref().unwrap().len() {
-            f += self.w.as_ref().unwrap()[i]
-                * T::from(
-                    self.parameters
-                        .as_ref()
-                        .unwrap()
-                        .kernel
-                        .as_ref()
-                        .unwrap()
-                        .apply(&xi, &self.instances.as_ref().unwrap()[i])
-                        .unwrap(),
-                )
-                .unwrap()
-        }
-
-        T::from(f).unwrap()
+        Ok(y_hat)
     }
 }
 
@@ -335,6 +316,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         x: &'a X,
         y: &'a Y,
         parameters: &'a SVRParameters<T>,
+        kernel: &'a Kernels,
     ) -> Result<Optimizer<'a, T>, Failed> {
         let (n, m) = x.shape();
 
@@ -343,7 +325,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         // initialize support vectors with kernel value k = K(x_i, x_i)
         for i in 0..n {
             let x_i = Vec::from_iterator(x.get_row(i).iterator(0).map(|e| e.to_f64().unwrap()), m);
-            let k = parameters.kernel.as_ref().unwrap().apply(&x_i, &x_i)?;
+            let k = kernel.apply(&x_i, &x_i)?;
             support_vectors.push(SupportVector::<T>::new(
                 i,
                 x_i,
@@ -356,7 +338,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         Ok(Optimizer {
             tol: parameters.tol,
             c: parameters.c,
-            parameters: Some(parameters),
+            kernel,
             svmin: 0,
             svmax: 0,
             gmin: <T as Bounded>::max_value(),
@@ -407,7 +389,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
     /// Returns:
     /// * support vectors (computed with f64)
     /// * hyperplane parameters: w and b (computed with T)
-    fn smo(mut self) -> (Vec<Vec<f64>>, Vec<T>, T) {
+    fn smo(mut self) -> Result<(Vec<Vec<f64>>, Vec<T>, T), Failed> {
         let cache: Cache<f64> = Cache::new(self.sv.len());
         let mut n_iteration = 0usize;
         self.find_min_max_gradient();
@@ -423,17 +405,9 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             let k1 = cache.get(self.sv[v1].index, || {
                 self.sv
                     .iter()
-                    .map(|vi| {
-                        self.parameters
-                            .unwrap()
-                            .kernel
-                            .as_ref()
-                            .unwrap()
-                            .apply(&self.sv[v1].x, &vi.x)
-                            .unwrap()
-                    })
+                    .map(|vi| self.kernel.apply(&self.sv[v1].x, &vi.x))
                     .collect()
-            });
+            })?;
 
             let mut v2 = self.svmin;
             let mut j = self.gminindex;
@@ -478,17 +452,9 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             let k2 = cache.get(self.sv[v2].index, || {
                 self.sv
                     .iter()
-                    .map(|vi| {
-                        self.parameters
-                            .unwrap()
-                            .kernel
-                            .as_ref()
-                            .unwrap()
-                            .apply(&self.sv[v2].x, &vi.x)
-                            .unwrap()
-                    })
+                    .map(|vi| self.kernel.apply(&self.sv[v2].x, &vi.x))
                     .collect()
-            });
+            })?;
 
             let mut curv = self.sv[v1].k + self.sv[v2].k - 2f64 * k1[self.sv[v2].index];
             if curv <= 0f64 {
@@ -575,7 +541,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             }
         }
 
-        (support_vectors, w, b)
+        Ok((support_vectors, w, b))
     }
 }
 
@@ -586,11 +552,15 @@ impl<T: Clone> Cache<T> {
         }
     }
 
-    fn get<F: Fn() -> Vec<T>>(&self, i: usize, or: F) -> Ref<'_, Vec<T>> {
+    fn get<F: Fn() -> Result<Vec<T>, Failed>>(
+        &self,
+        i: usize,
+        or: F,
+    ) -> Result<Ref<'_, Vec<T>>, Failed> {
         if self.data[i].borrow().is_none() {
-            self.data[i].replace(Some(or()));
+            self.data[i].replace(Some(or()?));
         }
-        Ref::map(self.data[i].borrow(), |v| v.as_ref().unwrap())
+        Ok(Ref::map(self.data[i].borrow(), |v| v.as_ref().unwrap()))
     }
 }
 
@@ -695,7 +665,24 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    #[cfg(all(feature = "serde", not(target_arch = "wasm32")))]
+    fn svr_outlives_its_training_data() {
+        fn fit() -> SVR<'static, f64, DenseMatrix<f64>, Vec<f64>> {
+            let x = DenseMatrix::from_2d_array(&[&[1.0], &[2.0], &[3.0]]).unwrap();
+            let parameters = SVRParameters::default().with_kernel(Kernels::linear());
+            SVR::fit(&x, &vec![1.0, 2.0, 3.0], &parameters).unwrap()
+        }
+
+        let x = DenseMatrix::from_2d_array(&[&[2.0]]).unwrap();
+        let y_hat = fit().predict(&x).unwrap();
+        assert!((y_hat[0] - 2.0).abs() < 0.2);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
     fn svr_serde() {
         let x = DenseMatrix::from_2d_array(&[
             &[234.289, 235.6, 159.0, 107.608, 1947., 60.323],
@@ -727,10 +714,29 @@ mod tests {
 
         let svr = SVR::fit(&x, &y, &params).unwrap();
 
-        let deserialized_svr: SVR<'_, f64, DenseMatrix<f64>, _> =
+        let from_json: SVR<'_, f64, DenseMatrix<f64>, _> =
             serde_json::from_str(&serde_json::to_string(&svr).unwrap()).unwrap();
+        let from_postcard: SVR<'_, f64, DenseMatrix<f64>, _> =
+            postcard::from_bytes(&postcard::to_allocvec(&svr).unwrap()).unwrap();
 
-        assert_eq!(svr, deserialized_svr);
+        for loaded in [from_json, from_postcard] {
+            assert_eq!(svr, loaded);
+            assert_eq!(svr.predict(&x).unwrap(), loaded.predict(&x).unwrap());
+        }
+
+        for part in [
+            "/instances",
+            "/w",
+            "/parameters",
+            "/parameters/kernel",
+            "/parameters/kernel/RBF/gamma",
+        ] {
+            let mut json = serde_json::to_value(&svr).unwrap();
+            json.pointer_mut(part).unwrap().take();
+            let incomplete: SVR<'_, f64, DenseMatrix<f64>, Vec<f64>> =
+                serde_json::from_value(json).unwrap();
+            assert!(incomplete.predict(&x).is_err(), "without {part}");
+        }
     }
 
     #[cfg_attr(

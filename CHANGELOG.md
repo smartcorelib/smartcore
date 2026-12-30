@@ -6,8 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - Unreleased
+
+### Added
+- `svm`: `Kernel::as_builtin` returns the kernel if it is one of the `Kernels`, and `SVRParameters` implements `Clone` (#267).
+
+### Changed
+- `optimization`: `LBFGS::optimize` no longer computes the loss and the gradient twice at the same point. `LogisticRegression::fit` takes about half the time on the digits, satimage and letter datasets. Fitted models do not change. `OptimizerResult::f_x` is the loss at the start point when no step is taken. Before this change, it was `NaN`.
+- Updated the optional `lazymatrix` dependency from 0.16.2 to 0.17.0.
+- Enabled all features for documentation builds on docs.rs.
+- `svm`: a fitted `SVR` no longer borrows the training data and the parameters, so it can be returned from a function or kept in a struct. The change is additive. On `wasm32`, `SVRParameters` is now saved with its kernel.
+
+### Fixed
+- `svm`: a saved `SVC`, `SVR` or `MultiClassSVC` can predict after loading, also on `wasm32`. Before this change, the kernel was not saved or not read back, so `predict` panicked for `SVC` and `SVR`, and `MultiClassSVC` could not be saved. An `SVR` saved by 0.4.2 or later now works. An older `SVC`, or an older `SVR` saved on `wasm32`, has no kernel, so loading it or `predict` returns an error: fit and save it again. A custom `Kernel` is not saved (#267).
+- `svm`: `SVC` and `SVR` return the error of a kernel that fails. Before this change, `fit` and `predict` could panic.
+
+## [0.10.1] - 2026-12-29
+
 ### Added
 - `linear`: `LinearRegression::summary` returns the standard errors and the t-statistics of the coefficients and of the intercept. It also returns the residual standard error, R², the adjusted R² and the F-statistic. It supports unweighted fits with one target. The change is additive (#106).
+
 ### Fixed
 - `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the point of a tree that has one point. Before this change, they returned no points. With the default search algorithm and one training sample, `KNNClassifier::predict` returned an error, `KNNRegressor::predict` returned `NaN`, and `DBSCAN` with `min_samples = 1` labelled the sample as noise. Models saved by earlier versions do not need a refit.
 - `preprocessing`: `OneHotEncoder::transform` returns an error for a value that is not a valid category, for example `1.7`, `-1` or `NaN`. Before this change, it converted these values to `u16` first, so `1.7` was encoded as category `1`, and `-1` and `NaN` as category `0`. `fit` already rejects these values.
