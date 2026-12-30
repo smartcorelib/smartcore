@@ -39,3 +39,4 @@ jobs:
           elan toolchain install "$(cat lean-toolchain)"
           lake exe cache get Mathlib.Basic.Real.Basic Mathlib.Data.Matrix.Mul Mathlib.Algebra.BigOperators.Fin
           lake build
+          lake env bash test-audit.sh
