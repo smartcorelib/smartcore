@@ -3,7 +3,8 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export LEAN_PATH="$tmp:$LEAN_PATH"
+project_path=$LEAN_PATH
+export LEAN_PATH="$tmp:$project_path"
 cat > "$tmp/Probe.lean" <<'EOF'
 module
 public axiom probeAssumption : False
@@ -39,7 +40,11 @@ EOF
 done
 
 # Discover files independently of the import list so a missing import fails CI.
-lean Audit.lean > "$tmp/report"
+# The temporary Smartcore directory shadows the project's compiled modules.
+LEAN_PATH="$project_path" lean Audit.lean > "$tmp/report" || {
+  cat "$tmp/report" >&2
+  exit 1
+}
 cat "$tmp/report"
 for file in Smartcore/*.lean; do
   name=${file##*/}
