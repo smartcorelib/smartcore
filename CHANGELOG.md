@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `svm`: **Breaking change:** on non-`wasm32` targets, `Kernel` trait-object serialization now requires both the `serde` and `std` features. The `serde` feature no longer enables `typetag`; the `std` feature enables it (#420). With `--no-default-features --features serde`, a build no longer includes `typetag`, and serializing `SVCParameters` with a kernel set returns an error instead of writing parameters without the kernel. `wasm32` builds also return that error when the kernel is set; before this change they skipped the field without an error. `SVRParameters::kernel` uses the `Kernels` enum and does not change. Migration: enable `std` (`--features std,serde` or default features) to save and load `SVCParameters` with its kernel, or leave `kernel` unset when the kernel does not need to be saved.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
