@@ -849,4 +849,21 @@ mod tests {
             assert_eq!(svr.predict(&empty), Ok(vec![]));
         }
     }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_without_support_vectors_should_accept_any_number_of_features() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0]]).unwrap();
+        let y: Vec<f64> = vec![3.0; 3];
+        let parameters = SVRParameters::default().with_kernel(Kernels::linear());
+        let svr = SVR::fit(&x, &y, &parameters).unwrap();
+        assert!(svr.instances.as_ref().unwrap().is_empty());
+        for m in [1, 2, 3] {
+            let other = DenseMatrix::new(2, m, vec![1.0; 2 * m], false).unwrap();
+            assert_eq!(svr.predict(&other), Ok(vec![3.0; 2]));
+        }
+    }
 }
