@@ -8,10 +8,10 @@ run_cmd do
   let env ← getEnv
   let mut counts : NameMap Nat := {}
   for (name, info) in env.constants do
-    if (`Smartcore).isPrefixOf name && info.isTheorem then
-      let some idx := env.getModuleIdxFor? name
-        | throwError "Missing source module for {name}"
-      let source := env.header.moduleNames[idx.toNat]!
+    unless info.isTheorem do continue
+    let some idx := env.getModuleIdxFor? name | continue
+    let source := env.header.moduleNames[idx.toNat]!
+    if (`Smartcore).isPrefixOf source || (`Smartcore).isPrefixOf name then
       counts := counts.insert source (counts.getD source 0 + 1)
       for ax in ← collectAxioms name do
         unless #[`propext, `Classical.choice, `Quot.sound].contains ax do

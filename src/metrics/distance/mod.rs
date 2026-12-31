@@ -42,6 +42,16 @@ use serde::{Deserialize, Serialize};
 pub trait Distance<T>: Clone {
     /// Calculates distance between _a_ and _b_
     fn distance(&self, a: &T, b: &T) -> f64;
+
+    /// Converts a value returned by [`distance`](Distance::distance) to a value that follows the triangle inequality.
+    ///
+    /// [`CoverTree`](crate::algorithm::neighbour::cover_tree::CoverTree) uses the converted values to decide which
+    /// points it can skip. The default returns the value unchanged, which is correct for a distance that is a metric.
+    /// Override this method if the distance does not follow the triangle inequality. For example, return the square root
+    /// for the squared Euclidean distance. The result must not decrease when `distance` increases.
+    fn to_metric(&self, distance: f64) -> f64 {
+        distance
+    }
 }
 
 /// Multitude of distance metric functions

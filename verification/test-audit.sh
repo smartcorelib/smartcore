@@ -3,7 +3,8 @@
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export LEAN_PATH="$tmp:$LEAN_PATH"
+project_path=$LEAN_PATH
+export LEAN_PATH="$tmp:$project_path"
 cat > "$tmp/Probe.lean" <<'EOF'
 module
 public axiom probeAssumption : False
@@ -25,13 +26,30 @@ import Probe
 ' Audit.lean | expect_failure 'Unexpected axiom probeAssumption in Smartcore.probe'
 sed '/^import Smartcore$/d' Audit.lean | expect_failure 'No Smartcore theorems audited'
 
+# Check source modules even when the theorem name has no Smartcore prefix.
+mkdir -p "$tmp/Smartcore"
+for visibility in public private; do
+  cat > "$tmp/Smartcore/Probe.lean" <<EOF
+module
+public axiom sourceAssumption : False
+$visibility theorem Outside.probe : False := sourceAssumption
+EOF
+  (cd "$tmp" && lean -o Smartcore/Probe.olean Smartcore/Probe.lean)
+  sed 's/^import Smartcore$/import Smartcore.Probe/' Audit.lean |
+    expect_failure 'Unexpected axiom sourceAssumption in'
+done
+
 # Discover files independently of the import list so a missing import fails CI.
-lean Audit.lean > "$tmp/report"
+# The temporary Smartcore directory shadows the project's compiled modules.
+LEAN_PATH="$project_path" lean Audit.lean > "$tmp/report" || {
+  cat "$tmp/report" >&2
+  exit 1
+}
 cat "$tmp/report"
 for file in Smartcore/*.lean; do
   name=${file##*/}
   grep -Fq "Audited Smartcore.${name%.lean}:" "$tmp/report" || {
-    echo "No public theorem audited in $file" >&2
+    echo "No theorem audited in $file" >&2
     exit 1
   }
 done

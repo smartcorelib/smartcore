@@ -22,7 +22,9 @@ Lake uses the pinned Lean toolchain and dependency manifest. The root
 default Lake target, `Audit.lean`, uses an ordinary import to access the
 proof bodies. Adding a `module` header to the audit can hide dependencies
 of imported theorems. `lake build Smartcore` alone skips the audit.
-The audit checks transitive dependencies of public `Smartcore` theorems with
+The audit selects imported theorems by `Smartcore` source module or
+namespace. This includes private theorems and declarations outside the
+namespace in project modules. It checks transitive dependencies with
 `Lean.collectAxioms`. Only `propext`, `Classical.choice` and `Quot.sound`
 are permitted. To inspect a theorem, use `#print axioms Smartcore.get_safe`
 in a Lean file that imports `Smartcore`.
