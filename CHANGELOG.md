@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.10.2] - Unreleased
 
 ### Added
+- `metrics`: the `Distance` trait has the method `to_metric`, which converts a distance to a value that follows the triangle inequality. The default returns the distance unchanged, so existing implementations compile and give the same results. Override it for a distance that is not a metric, for example the squared Euclidean distance.
 - `svm`: `Kernel::as_builtin` returns the kernel if it is one of the `Kernels`, and `SVRParameters` implements `Clone` (#267).
 
 ### Changed
@@ -18,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `svm`: a fitted `SVR` no longer borrows the training data and the parameters, so it can be returned from a function or kept in a struct. The change is additive. On `wasm32`, `SVRParameters` is now saved with its kernel.
 
 ### Fixed
+- `algorithm`: `CoverTree::find` and `CoverTree::find_radius` return the correct neighbours for the `Cosine` distance. This distance does not follow the triangle inequality, so before this change the search could skip near points. `CoverTree` is the default search algorithm, so predictions of `KNNClassifier` and `KNNRegressor` and labels of `DBSCAN` can change for `Cosine`, and they now agree with `LinearSearch`. The search reads more points than before and takes more time. Results for the other distances do not change. Saved KNN models do not need a refit. A saved `DBSCAN` model keeps the clusters that it found in `fit`, so fit it again. The `Cosine` distance now uses compensated sums, so that its rounding error does not grow with the length of the vectors, which the search needs. Its values can differ from earlier ones in the last digits.
 - `algorithm`: `CoverTree` returns an error when a distance is not finite, for example when a value is `NaN` or infinite, and when it gets no points. This is the default search of `KNNClassifier`, `KNNRegressor` and `DBSCAN`. Before this change, an infinite distance overflowed the stack in `fit`, which ended the program. No points made `fit` panic. A `NaN` made the `predict` of `KNNClassifier` and `KNNRegressor` panic or was ignored, and `DBSCAN::predict` returned noise for it (#691).
 - `svm`: a saved `SVC`, `SVR` or `MultiClassSVC` can predict after loading, also on `wasm32`. Before this change, the kernel was not saved or not read back, so `predict` panicked for `SVC` and `SVR`, and `MultiClassSVC` could not be saved. An `SVR` saved by 0.4.2 or later now works. An older `SVC`, or an older `SVR` saved on `wasm32`, has no kernel, so loading it or `predict` returns an error: fit and save it again. A custom `Kernel` is not saved (#267).
 - `svm`: `SVC` and `SVR` return the error of a kernel that fails. Before this change, `fit` and `predict` could panic.

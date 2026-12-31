@@ -159,7 +159,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                     } else {
                         *heap.peek()
                     };
-                    if d <= (upper_bound + child.max_dist) {
+                    if self.can_contain(d, upper_bound, child) {
                         if c > 0
                             && d < upper_bound
                             && (!self.identical_excluded || self.get_data_value(child.idx) != p)
@@ -233,7 +233,7 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
                         d = self.finite_distance(e, p, FailedError::FindFailed)?;
                     }
 
-                    if d <= radius + child.max_dist {
+                    if self.can_contain(d, radius, child) {
                         if !child.children.is_empty() {
                             next_cover_set.push((d, child));
                         } else if d <= radius {
@@ -253,6 +253,13 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
         }
 
         Ok(neighbors)
+    }
+
+    /// Returns `false` if the triangle inequality shows that all points below `node` are farther than `bound` from
+    /// a point `p`, where `d` is the distance between `p` and the point of `node`.
+    fn can_contain(&self, d: f64, bound: f64, node: &Node) -> bool {
+        self.distance.to_metric(d)
+            <= self.distance.to_metric(bound) + self.distance.to_metric(node.max_dist)
     }
 
     fn new_leaf(&self, idx: usize) -> Node {
@@ -491,7 +498,9 @@ impl<T: Debug + PartialEq, D: Distance<T>> CoverTree<T, D> {
 mod tests {
 
     use super::*;
+    use crate::algorithm::neighbour::linear_search::LinearKNNSearch;
     use crate::metrics::distance::Distances;
+    use crate::metrics::distance::cosine::Cosine;
 
     #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
     #[derive(Debug, Clone)]
@@ -500,6 +509,49 @@ mod tests {
     impl Distance<i32> for SimpleDistance {
         fn distance(&self, a: &i32, b: &i32) -> f64 {
             (a - b).abs() as f64
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    struct SquaredDistance {}
+
+    impl Distance<i32> for SquaredDistance {
+        fn distance(&self, a: &i32, b: &i32) -> f64 {
+            ((a - b) * (a - b)) as f64
+        }
+
+        fn to_metric(&self, distance: f64) -> f64 {
+            distance.sqrt()
+        }
+    }
+
+    fn sorted_distances<T>(neighbors: &[(usize, f64, &T)]) -> Vec<f64> {
+        let mut distances: Vec<f64> = neighbors.iter().map(|n| n.1).collect();
+        distances.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        distances
+    }
+
+    fn assert_equals_linear_search<T: Debug + PartialEq + Clone, D: Distance<T>>(
+        data: &[T],
+        distance: D,
+        radius: f64,
+    ) {
+        let tree = CoverTree::new(data.to_vec(), distance.clone()).unwrap();
+        let linear = LinearKNNSearch::new(data.to_vec(), distance).unwrap();
+
+        for p in data {
+            for k in [1, 3, 10] {
+                assert_eq!(
+                    sorted_distances(&linear.find(p, k).unwrap()),
+                    sorted_distances(&tree.find(p, k).unwrap()),
+                    "{k} neighbours of {p:?}"
+                );
+            }
+            assert_eq!(
+                sorted_distances(&linear.find_radius(p, radius).unwrap()),
+                sorted_distances(&tree.find_radius(p, radius).unwrap()),
+                "neighbours of {p:?} within {radius}"
+            );
         }
     }
 
@@ -552,6 +604,89 @@ mod tests {
         assert_eq!(vec![(0, 1.0, &4)], tree.find(&5, 1).unwrap());
         assert_eq!(vec![(0, 1.0, &4)], tree.find_radius(&5, 1.0).unwrap());
         assert!(tree.find_radius(&5, 0.5).unwrap().is_empty());
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_cosine_equals_linear_search() {
+        // The grid contains the zero vector and vectors with the same direction.
+        let data: Vec<Vec<i32>> = (0..125).map(|i| vec![i / 25, (i / 5) % 5, i % 5]).collect();
+
+        for radius in [0.01, 0.1, 0.5] {
+            assert_equals_linear_search(&data, Cosine::new(), radius);
+        }
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn cover_tree_squared_distance_equals_linear_search() {
+        let data: Vec<i32> = (0..60).map(|i| (i * i * 7) % 101).collect();
+
+        for radius in [1.0, 25.0, 400.0] {
+            assert_equals_linear_search(&data, SquaredDistance {}, radius);
+        }
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn cover_tree_cosine_saved_by_0_10_0() {
+        let json = r#"{"base":1.3,"inv_log_base":3.8114946867084014,"distance":{"_t":null},"root":{"idx":0,"max_dist":0.757464374963667,"parent_dist":0.0,"children":[{"idx":0,"max_dist":0.0,"parent_dist":0.0,"children":[],"_scale":100},{"idx":2,"max_dist":0.010050506338833531,"parent_dist":0.757464374963667,"children":[{"idx":2,"max_dist":0.0,"parent_dist":0.0,"children":[],"_scale":100},{"idx":1,"max_dist":0.0,"parent_dist":0.010050506338833531,"children":[],"_scale":100}],"_scale":16}],"_scale":0},"data":[[1.0,4.0],[7.0,1.0],[3.0,0.0]],"identical_excluded":false}"#;
+        let tree: CoverTree<Vec<f64>, Cosine<f64>> = serde_json::from_str(json).unwrap();
+
+        let nearest = tree.find(&vec![5., 4.], 1).unwrap();
+        assert_eq!(1, nearest.len());
+        assert_eq!(1, nearest[0].0);
+
+        let within = tree.find_radius(&vec![5., 4.], 0.15).unwrap();
+        assert_eq!(1, within.len());
+        assert_eq!(1, within[0].0);
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    // x, y, z and the query are the vectors of 100001 values for which the sequential sums of the cosine distance lost
+    // 1.1e-11, more than the pruning margin (review of #693)
+    fn cover_tree_cosine_long_vectors_radius_equals_linear_search() {
+        let long = |tail: f64| {
+            let mut v = vec![tail; 100_001];
+            v[0] = 1.0;
+            v
+        };
+        let data = vec![long(1e-8), long(-1e-8), long(0.0)];
+        let tree = CoverTree::new(data.clone(), Cosine::new()).unwrap();
+        let linear = LinearKNNSearch::new(data.clone(), Cosine::new()).unwrap();
+        let by_index = |found: Vec<(usize, f64, &Vec<f64>)>| {
+            let mut indexes: Vec<usize> = found.iter().map(|n| n.0).collect();
+            indexes.sort_unstable();
+            indexes
+        };
+
+        // the last query is not in the tree
+        let queries = [
+            data[0].clone(),
+            data[1].clone(),
+            data[2].clone(),
+            long(3e-9),
+        ];
+        for q in &queries {
+            for radius in [1e-13, 1e-12, 5e-12, 1e-11, 2e-11, 4e-11, 1e-10] {
+                assert_eq!(
+                    by_index(linear.find_radius(q, radius).unwrap()),
+                    by_index(tree.find_radius(q, radius).unwrap()),
+                    "radius {radius} around the vector ending in {}",
+                    q[1]
+                );
+            }
+        }
     }
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),

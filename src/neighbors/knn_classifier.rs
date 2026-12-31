@@ -365,6 +365,7 @@ impl<TX: Number, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec
 mod tests {
     use super::*;
     use crate::linalg::basic::matrix::DenseMatrix;
+    use crate::metrics::distance::cosine::Cosine;
 
     /// Helper function to compare two f64 vectors with tolerance, placing it ourside of wasm_bindgen_test
     fn assert_vec_f64_eq(a: &[f64], b: &[f64], tol: f64, msg: &str) {
@@ -459,6 +460,31 @@ mod tests {
 
             assert_eq!(y, knn.predict(&x).unwrap());
             assert_eq!(one_hot, knn.predict_proba(&x).unwrap());
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn knn_cosine_same_class_with_each_algorithm() {
+        let x = DenseMatrix::from_2d_array(&[&[1., 4.], &[7., 1.], &[3., 0.]]).unwrap();
+        let y = vec![0, 1, 1];
+        let query = DenseMatrix::from_2d_array(&[&[5., 4.]]).unwrap();
+
+        for algorithm in [KNNAlgorithmName::CoverTree, KNNAlgorithmName::LinearSearch] {
+            let knn = KNNClassifier::fit(
+                &x,
+                &y,
+                KNNClassifierParameters::default()
+                    .with_k(1)
+                    .with_distance(Cosine::new())
+                    .with_algorithm(algorithm),
+            )
+            .unwrap();
+
+            assert_eq!(vec![1], knn.predict(&query).unwrap());
         }
     }
 
