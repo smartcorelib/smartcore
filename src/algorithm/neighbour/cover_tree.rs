@@ -653,8 +653,8 @@ mod tests {
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
-    // x, y, z and the query are the vectors of 100001 values for which the sequential sums of the cosine distance lost
-    // 1.1e-11, more than the pruning margin (review of #693)
+    // x, y, z and the query are the vectors of 100001 values from the review on #693. The rounding error of their
+    // distance is about 1e-11, so a pruning margin of 1e-12 is too small.
     fn cover_tree_cosine_long_vectors_radius_equals_linear_search() {
         let long = |tail: f64| {
             let mut v = vec![tail; 100_001];

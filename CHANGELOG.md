@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `metrics`: `Cosine` uses plain sums again, as before 0.10.2. `KNNClassifier`, `KNNRegressor` and `DBSCAN` with `Cosine` usually take less time than in 0.10.2. The distances are those of 0.10.1 and can differ from 0.10.2 in the last digits, so of two equally near rows, another one can be chosen.
+
 ## [0.10.2] - Unreleased
 
 ### Added
