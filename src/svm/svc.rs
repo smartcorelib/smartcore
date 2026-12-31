@@ -90,7 +90,7 @@ use crate::linalg::basic::arrays::{Array, Array1, Array2, MutArray};
 use crate::numbers::basenum::Number;
 use crate::numbers::realnum::RealNumber;
 use crate::rand_custom::get_rng_impl;
-use crate::svm::{Kernel, Kernels};
+use crate::svm::{Kernel, Kernels, check_features};
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
@@ -612,6 +612,7 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX> + 'a, Y: Array
             ));
         };
         let kernel = self.kernel()?;
+        check_features(x.shape(), instances)?;
 
         let (n, _) = x.shape();
         let mut y_hat = Vec::with_capacity(n);
@@ -1560,6 +1561,35 @@ mod tests {
             ));
             assert_eq!(SVC::fit(&x, &y, &parameters).err(), expected, "C = {c}");
             assert_eq!(MultiClassSVC::fit(&x, &y, &parameters).err(), expected);
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_with_wrong_number_of_features_should_not_panic() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 1.0], &[2.0, 1.0], &[6.0, 6.0], &[7.0, 6.0]])
+            .unwrap();
+        let y: Vec<i32> = vec![-1, -1, 1, 1];
+        for kernel in [Kernels::linear(), Kernels::rbf().with_gamma(0.5)] {
+            let parameters = SVCParameters::default().with_kernel(kernel);
+            let svc = SVC::fit(&x, &y, &parameters).unwrap();
+            let multiclass = MultiClassSVC::fit(&x, &y, &parameters).unwrap();
+            for m in [1, 3] {
+                let wrong = DenseMatrix::new(2, m, vec![1.0; 2 * m], false).unwrap();
+                let expected = Some(Failed::predict(&format!(
+                    "Invalid number of features: {m}, expected: 2"
+                )));
+                assert_eq!(svc.predict(&wrong).err(), expected);
+                assert_eq!(svc.decision_function(&wrong).err(), expected);
+                assert_eq!(multiclass.predict(&wrong).err(), expected);
+            }
+            // Without rows there is nothing to predict.
+            let empty = DenseMatrix::new(0, 0, vec![], false).unwrap();
+            assert_eq!(svc.predict(&empty), Ok(vec![]));
+            assert_eq!(multiclass.predict(&empty), Ok(vec![]));
         }
     }
 }
