@@ -31,7 +31,7 @@ pub struct InteriorPointOptimizer<T: FloatNumber, X: Array2<T>> {
 impl<T: FloatNumber, X: Array2<T>> InteriorPointOptimizer<T, X> {
     /// Initialize a new Interior Point Optimizer
     pub fn new(a: &X, n: usize) -> InteriorPointOptimizer<T, X> {
-        Self::from_gram(a.ab(true, a, false), n)
+        Self::from_gram(a.gram(), n)
     }
 
     fn from_gram(ata: X, n: usize) -> Self {

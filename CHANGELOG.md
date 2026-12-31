@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `linalg`: `Array2::gram` computes `self^T * self` over one triangle and mirrors off-diagonal entries. `InteriorPointOptimizer` (used by `Lasso` and `ElasticNet`) and `RidgeRegression` use it to build the Gram matrix. The change is additive and does not change fitted models (#667).
+
 ## [0.10.2] - Unreleased
 
 ### Added
