@@ -39,9 +39,32 @@ use super::Distance;
 
 /// Margin for the rounding error of a cosine distance. Near 0, the square root makes this error much larger: an error
 /// of 1e-16 in the distance becomes 1e-8. The square root of `d + margin` follows the triangle inequality if the margin
-/// is at least 3 times the error. For `n` columns the error is at most about `n * f64::EPSILON`, so this margin is
-/// enough for a million columns.
-const ROUNDING_MARGIN: f64 = 1e-9;
+/// is at least 3 times the error. For `n` columns, plain sums have an error of at most about `n * f64::EPSILON`: one
+/// half comes from the dot product and one quarter from each norm. So this margin is enough up to `MAX_PLAIN_SUM`
+/// columns.
+const ROUNDING_MARGIN: f64 = 1e-11;
+
+/// Longer rows use a compensated sum. Its error does not grow with `n`, but it is about 3 times slower.
+pub(crate) const MAX_PLAIN_SUM: usize = 10_000;
+
+const _: () = assert!(3.0 * MAX_PLAIN_SUM as f64 * f64::EPSILON <= ROUNDING_MARGIN);
+
+/// Neumaier's compensated sum: error `eps |sum|` plus `O(n eps^2) sum |v_i|`, instead of the `n eps sum |v_i|` of a
+/// sequential sum. Chosen over pairwise summation because the bound does not depend on `n`.
+fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
+    let mut sum = 0.0_f64;
+    let mut lost = 0.0_f64;
+    for v in values {
+        let t = sum + v;
+        lost += if sum.abs() >= v.abs() {
+            (sum - t) + v
+        } else {
+            (v - t) + sum
+        };
+        sum = t;
+    }
+    if sum.is_finite() { sum + lost } else { sum }
+}
 
 /// Cosine distance is a measure of the angular dissimilarity between two non-zero vectors in n-space.
 /// It is defined as 1 minus the cosine similarity of the vectors.
@@ -71,16 +94,34 @@ impl<T: Number> Cosine<T> {
             panic!("Input vector sizes are different.");
         }
 
-        x.iterator(0)
+        let products = x
+            .iterator(0)
             .zip(y.iterator(0))
-            .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap())
-            .sum()
+            .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap());
+        if x.shape() <= MAX_PLAIN_SUM {
+            products.sum()
+        } else {
+            compensated_sum(products)
+        }
     }
 
-    /// Calculate the magnitude (Euclidean norm) of a vector using smartcore's norm2 method
+    /// Calculate the squared magnitude (norm squared) of a vector
+    #[inline]
+    pub(crate) fn squared_magnitude<A: ArrayView1<T>>(x: &A) -> f64 {
+        compensated_sum(x.iterator(0).map(|&a| {
+            let val = a.to_f64().unwrap();
+            val * val
+        }))
+    }
+
+    /// Calculate the magnitude (Euclidean norm) of a vector
     #[inline]
     pub(crate) fn magnitude<A: ArrayView1<T>>(x: &A) -> f64 {
-        x.norm2()
+        if x.shape() <= MAX_PLAIN_SUM {
+            x.norm2()
+        } else {
+            Self::squared_magnitude(x).sqrt()
+        }
     }
 
     /// Calculate cosine similarity between two vectors
@@ -259,30 +300,53 @@ mod tests {
         }
     }
 
-    // The example of the review on #693: for 100001 values, the rounding error of the distance is about 1e-11.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn only_long_rows_use_a_compensated_sum() {
+        // 1e16 + 1 rounds to 1e16, so a plain sum loses the small values.
+        let row = |start: [f64; 3], n: usize| {
+            let mut v = vec![0.0; n];
+            v[..3].copy_from_slice(&start);
+            v
+        };
+        let dot = |n| Cosine::dot_product(&row([1e16, 1.0, -1e16], n), &vec![1.0; n]);
+        let norm = |n| Cosine::magnitude(&row([1e8, 1.0, 1.0], n));
+
+        assert_eq!((0.0, 1e8), (dot(MAX_PLAIN_SUM), norm(MAX_PLAIN_SUM)));
+        assert_eq!(1.0, dot(MAX_PLAIN_SUM + 1));
+        assert!(norm(MAX_PLAIN_SUM + 1) > 1e8);
+    }
+
+    // The vectors of the review on #693: for 100001 values, plain sums lose about 1e-11.
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
     fn cosine_to_metric_follows_triangle_inequality_for_long_vectors() {
-        let cosine = Cosine::new();
-        let metric = |a: &Vec<f64>, b: &Vec<f64>| {
-            let d: f64 = cosine.distance(a, b);
-            Distance::<Vec<f64>>::to_metric(&cosine, d)
-        };
-
-        for n in [100_001, 1_000_000] {
+        for n in [MAX_PLAIN_SUM, MAX_PLAIN_SUM + 1, 100_001] {
             let long = |tail: f64| {
                 let mut v = vec![tail; n];
                 v[0] = 1.0;
                 v
             };
-            let (x, y, z) = (long(1e-8), long(-1e-8), long(0.0));
-            assert!(
-                metric(&x, &y) <= metric(&x, &z) + metric(&z, &y),
-                "{n} columns"
-            );
+            let points = [long(1e-8), long(-1e-8), long(0.0)];
+            let cosine = Cosine::new();
+            let metric = |a: &Vec<f64>, b: &Vec<f64>| {
+                let d: f64 = cosine.distance(a, b);
+                Distance::<Vec<f64>>::to_metric(&cosine, d)
+            };
+
+            for a in &points {
+                for b in &points {
+                    for c in &points {
+                        assert!(metric(a, c) <= metric(a, b) + metric(b, c), "{n} columns");
+                    }
+                }
+            }
         }
     }
 }
