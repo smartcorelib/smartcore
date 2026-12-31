@@ -648,6 +648,51 @@ mod tests {
         assert_eq!(1, within.len());
         assert_eq!(1, within[0].0);
     }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    // x, y, z and the query are the vectors of 100001 values for which the sequential sums of the cosine distance lost
+    // 1.1e-11, more than the pruning margin (review of #693)
+    fn cover_tree_cosine_long_vectors_radius_equals_linear_search() {
+        let long = |tail: f64| {
+            let mut v = vec![tail; 100_001];
+            v[0] = 1.0;
+            v
+        };
+        let data = vec![long(1e-8), long(-1e-8), long(0.0)];
+        let tree = CoverTree::new(data.clone(), Cosine::new()).unwrap();
+        let linear = LinearKNNSearch::new(data.clone(), Cosine::new()).unwrap();
+        let by_index = |found: Vec<(usize, f64, &Vec<f64>)>| {
+            let mut indexes: Vec<usize> = found.iter().map(|n| n.0).collect();
+            indexes.sort_unstable();
+            indexes
+        };
+
+        // the last query is not in the tree
+        let queries = [
+            data[0].clone(),
+            data[1].clone(),
+            data[2].clone(),
+            long(3e-9),
+        ];
+        for q in &queries {
+            for radius in [1e-13, 1e-12, 5e-12, 1e-11, 2e-11, 4e-11, 1e-10] {
+                assert_eq!(
+                    by_index(linear.find_radius(q, radius).unwrap()),
+                    by_index(tree.find_radius(q, radius).unwrap()),
+                    "radius {radius} around the vector ending in {}",
+                    q[1]
+                );
+            }
+        }
+    }
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
     fn cover_tree_rejects_no_points_and_distances_that_are_not_finite() {
         let new = |data: &[f64]| {
             let data = data.iter().map(|v| vec![*v]).collect();
