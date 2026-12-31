@@ -31,3 +31,4 @@ pub mod linear_regression;
 pub mod logistic_regression;
 pub mod ridge_regression;
 mod sample_weight;
+pub mod sgd_classifier;

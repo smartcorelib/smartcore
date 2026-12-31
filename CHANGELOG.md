@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `linear`: `SGDClassifier` fits a linear classifier with stochastic gradient descent, with `LogLoss` and hinge loss options and `partial_fit` for incremental learning (#62).
+
 ## [0.10.2] - Unreleased
 
 ### Added
