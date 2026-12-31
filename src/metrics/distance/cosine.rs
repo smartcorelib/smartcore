@@ -66,7 +66,7 @@ fn compensated_sum(values: impl Iterator<Item = f64>) -> f64 {
         };
         sum = t;
     }
-    sum + lost
+    if sum.is_finite() { sum + lost } else { sum }
 }
 
 /// Cosine distance is a measure of the angular dissimilarity between two non-zero vectors in n-space.
