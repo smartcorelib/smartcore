@@ -131,11 +131,11 @@ impl<T: Number + Unsigned> NBDistribution<T, T> for CategoricalNBDistribution<T>
             let mut likelihood = 0f64;
             let n_features = j.shape();
             for (feature, coefficients) in self.coefficients.iter().take(n_features).enumerate() {
-                let value = j.get(feature).to_usize().unwrap();
+                let value = j.get(feature).to_usize();
                 let coefficients = &coefficients[class_index];
                 // A category above the largest one in the training data says nothing about the class.
-                if coefficients.len() > value {
-                    likelihood += coefficients[value];
+                if let Some(coefficient) = value.and_then(|i| coefficients.get(i)) {
+                    likelihood += coefficient;
                 }
             }
             assert!(n_features <= self.coefficients.len());
@@ -624,13 +624,13 @@ mod tests {
     )]
     #[test]
     fn new_category_does_not_hide_other_features() {
-        let x = DenseMatrix::from_2d_array(&[&[0, 0], &[1, 0], &[0, 0], &[1, 1], &[0, 1]]).unwrap();
+        let x = DenseMatrix::from_2d_array(&[&[0, 0], &[0, 0], &[0, 0], &[1, 1], &[1, 1]]).unwrap();
         let y: Vec<u32> = vec![0, 0, 0, 1, 1];
 
         let cnb = CategoricalNB::fit(&x, &y, Default::default()).unwrap();
-        // The first feature has a category that is not in the training data.
-        let x_new = DenseMatrix::from_2d_array(&[&[2, 0], &[2, 1]]).unwrap();
-        assert_eq!(cnb.predict(&x_new).unwrap(), vec![0, 1]);
+        // Category 2 is not in the training data. In the last row only the priors remain.
+        let x_new = DenseMatrix::from_2d_array(&[&[2, 0], &[2, 1], &[1, 2], &[2, 2]]).unwrap();
+        assert_eq!(cnb.predict(&x_new).unwrap(), vec![0, 1, 1, 0]);
     }
 
     #[cfg_attr(
