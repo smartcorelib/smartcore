@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `cluster`: `DBSCAN::predict` counts only the core points within `eps`. Before this change, it also counted border points and noise, so a training sample that `fit` found to be noise could get the label of a cluster, and a sample in a cluster could get the label 0 or the label of a different cluster. JSON models saved by earlier versions load and predict as before. Fit them again to get the correct labels.
+
 ## [0.10.2] - Unreleased
 
 ### Added
