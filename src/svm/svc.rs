@@ -20,9 +20,13 @@
 //!
 //! Where \\( m \\) is a number of training samples, \\( y_i \\) is a label value (either 1 or -1) and \\(\langle\vec{w}, \vec{x}_i \rangle + b\\) is a decision boundary.
 //!
-//! To solve this optimization problem, `smartcore` uses an [approximate SVM solver](https://leon.bottou.org/projects/lasvm).
-//! The optimizer reaches accuracies similar to that of a real SVM after performing two passes through the training examples. You can choose the number of passes
-//! through the data that the algorithm takes by changing the `epoch` parameter of the classifier.
+//! To solve this optimization problem, `smartcore` uses [LASVM](https://leon.bottou.org/projects/lasvm).
+//! The optimizer first makes a number of passes through the training examples, which you can choose with the `epoch` parameter of the classifier.
+//! Then it continues until the solution is optimal within `tol`, for all training examples.
+//!
+//! The number of optimization steps in a pass has a limit, so that training always ends. If the optimizer reaches the limit, the model is an approximation that can break `tol`, and `epoch` can change it.
+//! This can occur when the features have large values and the kernel is linear or polynomial, or when `C` is large. Scale the features in this case, for example with
+//! [`StandardScaler`](crate::preprocessing::numerical::StandardScaler). This also makes training faster.
 //!
 //! Example:
 //!
@@ -78,7 +82,6 @@ use core::fmt::Debug;
 use core::marker::PhantomData;
 use std::collections::HashMap;
 
-use num::Bounded;
 use rand::seq::SliceRandom;
 
 #[cfg(feature = "serde")]
@@ -295,11 +298,16 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
 /// SVC Parameters
 #[must_use]
 pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
-    /// Number of epochs.
+    /// Number of passes through the training data before the final optimization. It has an effect
+    /// on the training time. The solution is optimal within `tol` when the optimizer reaches
+    /// `tol` before its step limit; then `epoch` does not change the accuracy of the solution.
+    /// If the limit is reached first, the result is an approximation that can break `tol`,
+    /// and it can depend on `epoch`.
     pub epoch: usize,
     /// Regularization parameter.
     pub c: TX,
-    /// Tolerance for stopping criterion.
+    /// Tolerance for stopping criterion. The optimizer stops when no pair of training rows breaks
+    /// the optimality conditions by more than this value.
     pub tol: TX,
     /// The kernel function.
     #[cfg_attr(
@@ -339,16 +347,34 @@ pub struct SVC<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
     kernel: Option<Kernels>,
 }
 
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
-struct SupportVector<TX: Number + RealNumber> {
+struct SupportVector {
     index: usize,
-    x: Vec<TX>,
+    x: Vec<f64>,
     alpha: f64,
     grad: f64,
     cmin: f64,
     cmax: f64,
     k: f64,
+}
+
+/// Smallest limit for the number of steps in one pass through the data, and in the final
+/// optimization. The limit is `100 * n` for more than 10,000 rows, as in LIBSVM.
+const MAX_STEPS: usize = 1_000_000;
+
+/// Returns the limit for the number of steps in one pass, for `n` rows. `100 * n` saturates,
+/// because it can overflow `usize` on 32-bit targets (from 42,949,673 rows).
+fn step_budget(n: usize) -> usize {
+    MAX_STEPS.max(n.saturating_mul(100))
+}
+
+/// Limit for the number of kernel values that the optimizer keeps (64 MiB).
+const MAX_KERNEL_VALUES: usize = 1 << 23;
+
+/// The kernel values of a support vector with each support vector.
+struct KernelRow {
+    values: Vec<f64>,
+    last_step: u64,
 }
 
 struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
@@ -360,11 +386,19 @@ struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y
     classes: &'a (TY, TY),
     svmin: usize,
     svmax: usize,
-    gmin: TX,
-    gmax: TX,
-    tau: TX,
-    sv: Vec<SupportVector<TX>>,
+    gmin: f64,
+    gmax: f64,
+    tau: f64,
+    sv: Vec<SupportVector>,
     recalculate_minmax_grad: bool,
+    /// Rows of kernel values, by position in `sv`. A change of `sv` clears them.
+    kernel_rows: HashMap<usize, KernelRow>,
+    max_kernel_values: usize,
+    /// Clock of `KernelRow::last_step`. It is not part of the step limit.
+    steps: u64,
+    max_steps: usize,
+    /// Steps left in the current pass. `smo` takes no more steps when this is zero.
+    remaining: usize,
 }
 
 impl<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>>
@@ -677,13 +711,9 @@ impl<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> Pa
     }
 }
 
-impl<TX: Number + RealNumber> SupportVector<TX> {
-    fn new(i: usize, x: Vec<TX>, y: TX, g: f64, c: f64, k_v: f64) -> SupportVector<TX> {
-        let (cmin, cmax) = if y > TX::zero() {
-            (0f64, c)
-        } else {
-            (-c, 0f64)
-        };
+impl SupportVector {
+    fn new(i: usize, x: Vec<f64>, y: f64, g: f64, c: f64, k_v: f64) -> SupportVector {
+        let (cmin, cmax) = if y > 0f64 { (0f64, c) } else { (-c, 0f64) };
         SupportVector {
             index: i,
             x,
@@ -718,52 +748,46 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             classes,
             svmin: 0,
             svmax: 0,
-            gmin: <TX as Bounded>::max_value(),
-            gmax: <TX as Bounded>::min_value(),
-            tau: TX::from_f64(1e-12).unwrap(),
+            gmin: f64::MAX,
+            gmax: f64::MIN,
+            tau: 1e-12,
             sv: Vec::with_capacity(n),
             recalculate_minmax_grad: true,
+            kernel_rows: HashMap::new(),
+            max_kernel_values: MAX_KERNEL_VALUES,
+            steps: 0,
+            max_steps: step_budget(n),
+            remaining: 0,
         }
     }
 
     fn optimize(mut self) -> Result<(Vec<Vec<TX>>, Vec<TX>, TX), Failed> {
-        let (n, m) = self.x.shape();
+        let (n, _) = self.x.shape();
 
+        self.remaining = self.max_steps;
         self.initialize()?;
 
-        let tol = self.parameters.tol;
-        let good_enough = TX::from_i32(1000).unwrap();
+        let good_enough = 1000f64;
 
-        let mut x = Vec::with_capacity(n);
         for _ in 0..self.parameters.epoch {
+            self.remaining = self.max_steps;
             for i in self.permutate(n) {
-                x.clear();
-                x.extend(self.x.get_row(i).iterator(0).take(m).copied());
-                let y = if *self.y.get(i) == self.classes.1 {
-                    1
-                } else {
-                    -1
-                } as f64;
-                self.process(i, &x, y)?;
-                loop {
-                    self.reprocess(tol)?;
-                    self.find_min_max_gradient();
-                    if self.gmax - self.gmin < good_enough {
-                        break;
-                    }
-                }
+                let (x, y) = self.row(i);
+                self.process(i, x, y)?;
+                while self.reprocess()? && self.gmax - self.gmin >= good_enough {}
             }
         }
 
+        self.remaining = self.max_steps;
         self.finish()?;
 
         let mut support_vectors: Vec<Vec<TX>> = Vec::new();
         let mut w: Vec<TX> = Vec::new();
 
-        let b = (self.gmax + self.gmin) / TX::two();
+        let b = TX::from(self.intercept()?).unwrap();
 
-        for v in self.sv {
-            support_vectors.push(v.x);
+        for v in self.sv.iter().filter(|v| v.alpha != 0f64) {
+            support_vectors.push(v.x.iter().map(|&e| TX::from(e).unwrap()).collect());
             w.push(TX::from(v.alpha).unwrap());
         }
 
@@ -771,25 +795,18 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
     }
 
     fn initialize(&mut self) -> Result<(), Failed> {
-        let (n, m) = self.x.shape();
+        let (n, _) = self.x.shape();
         let few = 5;
         let mut cp = 0;
         let mut cn = 0;
 
-        let mut x = Vec::with_capacity(n);
         for i in self.permutate(n) {
-            x.clear();
-            x.extend(self.x.get_row(i).iterator(0).take(m).copied());
-            let y = if *self.y.get(i) == self.classes.1 {
-                1
-            } else {
-                -1
-            } as f64;
+            let (x, y) = self.row(i);
             if y == 1.0 && cp < few {
-                if self.process(i, &x, y)? {
+                if self.process(i, x, y)? {
                     cp += 1;
                 }
-            } else if y == -1.0 && cn < few && self.process(i, &x, y)? {
+            } else if y == -1.0 && cn < few && self.process(i, x, y)? {
                 cn += 1;
             }
 
@@ -800,68 +817,132 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         Ok(())
     }
 
-    fn process(&mut self, i: usize, x: &[TX], y: f64) -> Result<bool, Failed> {
+    /// Returns a training row and its label, `1` or `-1`.
+    fn row(&self, i: usize) -> (Vec<f64>, f64) {
+        let x = self.x.get_row(i);
+        let x = x.iterator(0).map(|e| e.to_f64().unwrap()).collect();
+        let y = if *self.y.get(i) == self.classes.1 {
+            1f64
+        } else {
+            -1f64
+        };
+        (x, y)
+    }
+
+    /// Returns the gradient of a training row that is not in `sv`.
+    fn gradient(&self, x: &Vec<f64>, y: f64) -> Result<f64, Failed> {
+        let mut g = y;
+        for v in self.sv.iter().filter(|v| v.alpha != 0f64) {
+            g -= v.alpha * self.kernel.apply(&v.x, x)?;
+        }
+        Ok(g)
+    }
+
+    /// Adds a training row to `sv`, with a weight of zero.
+    fn insert(&mut self, i: usize, x: Vec<f64>, y: f64, g: f64) -> Result<(), Failed> {
+        let k_v = self.kernel.apply(&x, &x)?;
+        let c = self.parameters.c.to_f64().unwrap();
+        self.sv.push(SupportVector::new(i, x, y, g, c, k_v));
+        self.kernel_rows.clear();
+        self.recalculate_minmax_grad = true;
+        Ok(())
+    }
+
+    fn process(&mut self, i: usize, x: Vec<f64>, y: f64) -> Result<bool, Failed> {
         if self.sv.iter().any(|v| v.index == i) {
             return Ok(true);
         }
 
-        let mut g = y;
-
-        for v in self.sv.iter() {
-            let xi: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let xj: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k = self.kernel.apply(&xi, &xj)?;
-            g -= v.alpha * k;
-        }
+        let g = self.gradient(&x, y)?;
 
         self.find_min_max_gradient();
 
-        if self.gmin < self.gmax
-            && ((y > 0.0 && g < self.gmin.to_f64().unwrap())
-                || (y < 0.0 && g > self.gmax.to_f64().unwrap()))
-        {
+        if self.gmin < self.gmax && ((y > 0.0 && g < self.gmin) || (y < 0.0 && g > self.gmax)) {
             return Ok(false);
         }
 
-        let x_f64: Vec<_> = x.iter().map(|e| e.to_f64().unwrap()).collect();
-        let k_v = self.kernel.apply(&x_f64, &x_f64)?;
+        self.insert(i, x, y, g)?;
 
-        self.sv.insert(
-            0,
-            SupportVector::<TX>::new(
-                i,
-                x.to_vec(),
-                TX::from(y).unwrap(),
-                g,
-                self.parameters.c.to_f64().unwrap(),
-                k_v,
-            ),
-        );
-
+        let last = Some(self.sv.len() - 1);
         if y > 0.0 {
-            self.smo(None, Some(0), TX::zero())?;
+            self.smo(None, last)?;
         } else {
-            self.smo(Some(0), None, TX::zero())?;
+            self.smo(last, None)?;
         }
 
         Ok(true)
     }
 
-    fn reprocess(&mut self, tol: TX) -> Result<bool, Failed> {
-        let status = self.smo(None, None, tol)?;
+    fn reprocess(&mut self) -> Result<bool, Failed> {
+        let status = self.smo(None, None)?;
         self.clean();
         Ok(status)
     }
 
+    /// Takes steps until no pair of training rows breaks the optimality
+    /// conditions by more than `tol`, or until no steps are left.
     fn finish(&mut self) -> Result<(), Failed> {
-        let mut max_iter = self.sv.len();
+        let tol = self.parameters.tol.to_f64().unwrap();
 
-        while self.smo(None, None, self.parameters.tol)? && max_iter > 0 {
-            max_iter -= 1;
+        loop {
+            self.find_min_max_gradient();
+            while self.gmax - self.gmin > tol && self.smo(None, None)? {}
+            if !self.insert_violators(tol)? {
+                return Ok(());
+            }
         }
+    }
 
-        self.clean();
-        Ok(())
+    /// Adds the training rows that break the optimality conditions to `sv`.
+    /// `process` and `clean` remove rows that can be necessary again after later steps.
+    fn insert_violators(&mut self, tol: f64) -> Result<bool, Failed> {
+        let (n, _) = self.x.shape();
+        let mut candidates = self.permutate(n);
+        candidates.retain(|&i| !self.sv.iter().any(|v| v.index == i));
+
+        // two of these rows can also break the conditions together
+        let (mut gmin, mut gmax) = (self.gmin, self.gmax);
+        let mut rows = Vec::with_capacity(candidates.len());
+        for i in candidates {
+            let (x, y) = self.row(i);
+            let g = self.gradient(&x, y)?;
+            if y > 0.0 {
+                gmax = gmax.max(g);
+            } else {
+                gmin = gmin.min(g);
+            }
+            rows.push((i, y, g));
+        }
+        rows.retain(|&(_, y, g)| (y > 0.0 && g - gmin > tol) || (y < 0.0 && gmax - g > tol));
+
+        for &(i, y, g) in rows.iter() {
+            let (x, _) = self.row(i);
+            self.insert(i, x, y, g)?;
+        }
+        Ok(!rows.is_empty())
+    }
+
+    /// Returns the intercept that gives the smallest hinge loss of all the rows of this binary
+    /// problem for the current weights, also the rows that are not in `sv`.
+    ///
+    /// The loss is convex and piecewise linear. Its slope starts at minus the number of
+    /// positive rows, and it increases by one at the gradient of each row. The middle between
+    /// `gmin` and `gmax` has the same loss when the optimizer reached `tol`. But when no steps
+    /// were left, `gmin` and `gmax` can be far apart, and rows that `sv` does not have can
+    /// move the minimum, so the gradients of all the rows are used.
+    fn intercept(&self) -> Result<f64, Failed> {
+        let (n, _) = self.x.shape();
+        let rows = self.indices.clone().unwrap_or_else(|| (0..n).collect());
+        let mut positive = 0;
+        let mut grads = Vec::with_capacity(rows.len());
+        for i in rows {
+            let (x, y) = self.row(i);
+            positive += usize::from(y > 0f64);
+            grads.push(self.gradient(&x, y)?);
+        }
+        grads.sort_by(f64::total_cmp);
+        // both classes are in the problem, so `0 < positive < grads.len()`
+        Ok((grads[positive - 1] + grads[positive]) / 2f64)
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -869,19 +950,19 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             return;
         }
 
-        self.gmin = <TX as Bounded>::max_value();
-        self.gmax = <TX as Bounded>::min_value();
+        self.gmin = f64::MAX;
+        self.gmax = f64::MIN;
 
         for i in 0..self.sv.len() {
             let v = &self.sv[i];
             let g = v.grad;
             let a = v.alpha;
-            if g < self.gmin.to_f64().unwrap() && a > v.cmin {
-                self.gmin = TX::from(g).unwrap();
+            if g < self.gmin && a > v.cmin {
+                self.gmin = g;
                 self.svmin = i;
             }
-            if g > self.gmax.to_f64().unwrap() && a < v.cmax {
-                self.gmax = TX::from(g).unwrap();
+            if g > self.gmax && a < v.cmax {
+                self.gmax = g;
                 self.svmax = i;
             }
         }
@@ -894,15 +975,18 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
 
         let gmax = self.gmax;
         let gmin = self.gmin;
+        let n = self.sv.len();
 
         self.sv.retain(|v| {
             !(v.alpha == 0f64
-                && ((TX::from(v.grad).unwrap() >= gmax && TX::zero() >= TX::from(v.cmax).unwrap())
-                    || (TX::from(v.grad).unwrap() <= gmin
-                        && TX::zero() <= TX::from(v.cmin).unwrap())))
+                && ((v.grad >= gmax && 0f64 >= v.cmax) || (v.grad <= gmin && 0f64 <= v.cmin)))
         });
 
-        self.recalculate_minmax_grad = true;
+        if self.sv.len() < n {
+            self.kernel_rows.clear();
+            self.recalculate_minmax_grad = true;
+            self.find_min_max_gradient();
+        }
     }
 
     fn permutate(&self, n: usize) -> Vec<usize> {
@@ -916,11 +1000,42 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         range
     }
 
+    /// Makes sure that `kernel_rows` has the row of the support vector `i`. If there is no space
+    /// for a new row, it replaces the one with the oldest use. One step needs two rows.
+    fn load_kernel_row(&mut self, i: usize) -> Result<(), Failed> {
+        if let Some(row) = self.kernel_rows.get_mut(&i) {
+            row.last_step = self.steps;
+            return Ok(());
+        }
+
+        let rows = self.kernel_rows.len();
+        if rows > 1 && (rows + 1) * self.sv.len() > self.max_kernel_values {
+            let oldest = self.kernel_rows.iter().min_by_key(|(_, row)| row.last_step);
+            if let Some(oldest) = oldest.map(|(&i, _)| i) {
+                self.kernel_rows.remove(&oldest);
+            }
+        }
+
+        let x = &self.sv[i].x;
+        let values: Result<_, _> = self.sv.iter().map(|v| self.kernel.apply(x, &v.x)).collect();
+        let row = KernelRow {
+            values: values?,
+            last_step: self.steps,
+        };
+        self.kernel_rows.insert(i, row);
+        Ok(())
+    }
+
+    fn curvature(&self, v1: usize, v2: usize, k: f64) -> f64 {
+        let curv = self.sv[v1].k + self.sv[v2].k - 2f64 * k;
+        if curv <= 0f64 { self.tau } else { curv }
+    }
+
     fn select_pair(
         &mut self,
         idx_1: Option<usize>,
         idx_2: Option<usize>,
-    ) -> Result<Option<(usize, usize, f64)>, Failed> {
+    ) -> Result<Option<(usize, usize)>, Failed> {
         match (idx_1, idx_2) {
             (None, None) => {
                 if self.gmax > -self.gmin {
@@ -930,27 +1045,17 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 }
             }
             (Some(idx_1), None) => {
-                let sv1 = &self.sv[idx_1];
+                self.load_kernel_row(idx_1)?;
+                let k = &self.kernel_rows[&idx_1].values;
                 let mut pair = None;
-                let km = sv1.k;
-                let gm = sv1.grad;
                 let mut best = 0f64;
-                let xi: Vec<_> = sv1.x.iter().map(|e| e.to_f64().unwrap()).collect();
-                for i in 0..self.sv.len() {
-                    let v = &self.sv[i];
-                    let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
-                    let z = v.grad - gm;
-                    let k = self.kernel.apply(&xi, &xj)?;
-                    let mut curv = km + v.k - 2f64 * k;
-                    if curv <= 0f64 {
-                        curv = self.tau.to_f64().unwrap();
-                    }
-                    let mu = z / curv;
-                    if (mu > 0f64 && v.alpha < v.cmax) || (mu < 0f64 && v.alpha > v.cmin) {
-                        let gain = z * mu;
+                for (i, v) in self.sv.iter().enumerate() {
+                    let z = v.grad - self.sv[idx_1].grad;
+                    if (z > 0f64 && v.alpha < v.cmax) || (z < 0f64 && v.alpha > v.cmin) {
+                        let gain = z * z / self.curvature(idx_1, i, k[i]);
                         if gain > best {
                             best = gain;
-                            pair = Some((idx_1, i, k));
+                            pair = Some((idx_1, i));
                         }
                     }
                 }
@@ -958,105 +1063,79 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
                 Ok(pair)
             }
             (None, Some(idx_2)) => {
+                self.load_kernel_row(idx_2)?;
+                let k = &self.kernel_rows[&idx_2].values;
                 let mut pair = None;
-                let sv2 = &self.sv[idx_2];
-                let km = sv2.k;
-                let gm = sv2.grad;
                 let mut best = 0f64;
-
-                let xi: Vec<_> = sv2.x.iter().map(|e| e.to_f64().unwrap()).collect();
-                for i in 0..self.sv.len() {
-                    let v = &self.sv[i];
-                    let xj: Vec<_> = v.x.iter().map(|e| e.to_f64().unwrap()).collect();
-                    let z = gm - v.grad;
-                    let k = self.kernel.apply(&xi, &xj)?;
-                    let mut curv = km + v.k - 2f64 * k;
-                    if curv <= 0f64 {
-                        curv = self.tau.to_f64().unwrap();
-                    }
-
-                    let mu = z / curv;
-                    if (mu > 0f64 && v.alpha > v.cmin) || (mu < 0f64 && v.alpha < v.cmax) {
-                        let gain = z * mu;
+                for (i, v) in self.sv.iter().enumerate() {
+                    let z = self.sv[idx_2].grad - v.grad;
+                    if (z > 0f64 && v.alpha > v.cmin) || (z < 0f64 && v.alpha < v.cmax) {
+                        let gain = z * z / self.curvature(i, idx_2, k[i]);
                         if gain > best {
                             best = gain;
-                            pair = Some((i, idx_2, k));
+                            pair = Some((i, idx_2));
                         }
                     }
                 }
 
                 Ok(pair)
             }
-            (Some(idx_1), Some(idx_2)) => {
-                let xi = self.sv[idx_1]
-                    .x
-                    .iter()
-                    .map(|e| e.to_f64().unwrap())
-                    .collect();
-                let xj = self.sv[idx_2]
-                    .x
-                    .iter()
-                    .map(|e| e.to_f64().unwrap())
-                    .collect();
-                Ok(Some((idx_1, idx_2, self.kernel.apply(&xi, &xj)?)))
-            }
+            (Some(idx_1), Some(idx_2)) => Ok(Some((idx_1, idx_2))),
         }
     }
 
-    fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>, tol: TX) -> Result<bool, Failed> {
-        match self.select_pair(idx_1, idx_2)? {
-            Some((idx_1, idx_2, k_v_12)) => {
-                let mut curv = self.sv[idx_1].k + self.sv[idx_2].k - 2f64 * k_v_12;
-                if curv <= 0f64 {
-                    curv = self.tau.to_f64().unwrap();
-                }
-
-                let mut step = (self.sv[idx_2].grad - self.sv[idx_1].grad) / curv;
-
-                if step >= 0f64 {
-                    let mut ostep = self.sv[idx_1].alpha - self.sv[idx_1].cmin;
-                    if ostep < step {
-                        step = ostep;
-                    }
-                    ostep = self.sv[idx_2].cmax - self.sv[idx_2].alpha;
-                    if ostep < step {
-                        step = ostep;
-                    }
-                } else {
-                    let mut ostep = self.sv[idx_2].cmin - self.sv[idx_2].alpha;
-                    if ostep > step {
-                        step = ostep;
-                    }
-                    ostep = self.sv[idx_1].alpha - self.sv[idx_1].cmax;
-                    if ostep > step {
-                        step = ostep;
-                    }
-                }
-
-                self.update(idx_1, idx_2, TX::from(step).unwrap())?;
-
-                Ok(self.gmax - self.gmin > tol)
-            }
-            None => Ok(false),
+    /// Takes one step. Returns `false` if there is no step to take.
+    fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>) -> Result<bool, Failed> {
+        if self.remaining == 0 {
+            return Ok(false);
         }
+        self.remaining -= 1;
+        self.steps += 1;
+
+        let Some((idx_1, idx_2)) = self.select_pair(idx_1, idx_2)? else {
+            return Ok(false);
+        };
+        self.load_kernel_row(idx_1)?;
+        self.load_kernel_row(idx_2)?;
+
+        let curv = self.curvature(idx_1, idx_2, self.kernel_rows[&idx_1].values[idx_2]);
+        let mut step = (self.sv[idx_2].grad - self.sv[idx_1].grad) / curv;
+
+        if step >= 0f64 {
+            let mut ostep = self.sv[idx_1].alpha - self.sv[idx_1].cmin;
+            if ostep < step {
+                step = ostep;
+            }
+            ostep = self.sv[idx_2].cmax - self.sv[idx_2].alpha;
+            if ostep < step {
+                step = ostep;
+            }
+        } else {
+            let mut ostep = self.sv[idx_2].cmin - self.sv[idx_2].alpha;
+            if ostep > step {
+                step = ostep;
+            }
+            ostep = self.sv[idx_1].alpha - self.sv[idx_1].cmax;
+            if ostep > step {
+                step = ostep;
+            }
+        }
+
+        self.update(idx_1, idx_2, step);
+        Ok(true)
     }
 
-    fn update(&mut self, v1: usize, v2: usize, step: TX) -> Result<(), Failed> {
-        self.sv[v1].alpha -= step.to_f64().unwrap();
-        self.sv[v2].alpha += step.to_f64().unwrap();
+    fn update(&mut self, v1: usize, v2: usize, step: f64) {
+        self.sv[v1].alpha -= step;
+        self.sv[v2].alpha += step;
 
-        let xi_v1: Vec<_> = self.sv[v1].x.iter().map(|e| e.to_f64().unwrap()).collect();
-        let xi_v2: Vec<_> = self.sv[v2].x.iter().map(|e| e.to_f64().unwrap()).collect();
-        for i in 0..self.sv.len() {
-            let xj: Vec<_> = self.sv[i].x.iter().map(|e| e.to_f64().unwrap()).collect();
-            let k2 = self.kernel.apply(&xi_v2, &xj)?;
-            let k1 = self.kernel.apply(&xi_v1, &xj)?;
-            self.sv[i].grad -= step.to_f64().unwrap() * (k2 - k1);
+        let (k1, k2) = (&self.kernel_rows[&v1], &self.kernel_rows[&v2]);
+        for (v, (k1, k2)) in self.sv.iter_mut().zip(k1.values.iter().zip(&k2.values)) {
+            v.grad -= step * (k2 - k1);
         }
 
         self.recalculate_minmax_grad = true;
         self.find_min_max_gradient();
-        Ok(())
     }
 }
 
@@ -1423,6 +1502,232 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Returns the training rows and labels of two groups that overlap.
+    fn overlapping_groups() -> (DenseMatrix<f64>, Vec<i32>) {
+        let mut state = 7u32;
+        let mut random = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from(state >> 8) / f64::from(1u32 << 24)
+        };
+        let y: Vec<i32> = (0..80).map(|i| i % 2).collect();
+        let rows: Vec<Vec<f64>> = y
+            .iter()
+            .map(|&label| (0..3).map(|_| f64::from(label) + 3.0 * random()).collect())
+            .collect();
+        (DenseMatrix::from_2d_vec(&rows).unwrap(), y)
+    }
+
+    /// Checks the optimality conditions for each training row: the margin `y * f(x)` is at least 1
+    /// for a weight of 0, at most 1 for a weight of `C`, and 1 for the weights between them.
+    fn assert_optimal<T: Number + RealNumber>(
+        x: &DenseMatrix<T>,
+        y: &Vec<i32>,
+        parameters: &SVCParameters<T, i32, DenseMatrix<T>, Vec<i32>>,
+        tol: f64,
+    ) {
+        let svc = SVC::fit(x, y, parameters).unwrap();
+        let scores = svc.decision_function(x).unwrap();
+        let instances = svc.instances.as_ref().unwrap();
+        let (_, positive) = svc.classes.unwrap();
+        let c = parameters.c.to_f64().unwrap();
+
+        for (i, score) in scores.iter().enumerate() {
+            let row: Vec<T> = x.get_row(i).iterator(0).copied().collect();
+            let weight = instances
+                .iter()
+                .position(|v| *v == row)
+                .map_or(0.0, |j| svc.w.as_ref().unwrap()[j].to_f64().unwrap().abs());
+            let label = if y[i] == positive { 1.0 } else { -1.0 };
+            let margin = label * score.to_f64().unwrap();
+
+            // A weight can be one rounding step away from its bounds
+            if weight < c * (1.0 - 1e-9) {
+                assert!(margin >= 1.0 - tol, "C = {c}, row {i}: {margin}");
+            }
+            if weight > c * 1e-9 {
+                assert!(margin <= 1.0 + tol, "C = {c}, row {i}: {margin}");
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svc_fit_is_optimal_for_all_training_rows() {
+        let (x, y) = overlapping_groups();
+
+        for c in [1e-4, 1.0, 100.0] {
+            for kernel in [Kernels::linear(), Kernels::rbf().with_gamma(0.3)] {
+                for epoch in [0, 2] {
+                    let parameters = SVCParameters::default()
+                        .with_c(c)
+                        .with_epoch(epoch)
+                        .with_kernel(kernel.clone())
+                        .with_seed(Some(1));
+                    assert_optimal(&x, &y, &parameters, 1.001e-3);
+                }
+            }
+        }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svc_fit_is_optimal_for_f32() {
+        let (x, y) = overlapping_groups();
+        let x = DenseMatrix::from_iterator(x.iterator(0).map(|&v| v as f32), 80, 3, 0);
+
+        for c in [1e-4, 1.0, 100.0] {
+            let parameters = SVCParameters::default()
+                .with_c(c)
+                .with_kernel(Kernels::linear())
+                .with_seed(Some(1));
+            assert_optimal(&x, &y, &parameters, 2e-3);
+        }
+    }
+
+    /// Reported in #157. The features are not scaled, so the optimizer reaches its step limit.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "datasets")]
+    fn svc_fit_predict_breast_cancer() {
+        let dataset = crate::dataset::breast_cancer::load_dataset();
+        let x = DenseMatrix::from_iterator(
+            dataset.data.iter().map(|&v| f64::from(v)),
+            dataset.num_samples,
+            dataset.num_features,
+            0,
+        );
+        let y: Vec<i32> = dataset.target.iter().map(|&v| v as i32).collect();
+
+        let parameters = SVCParameters::default()
+            .with_c(10.0)
+            .with_kernel(Kernels::linear())
+            .with_seed(Some(1));
+        let y_hat = SVC::fit(&x, &y, &parameters)
+            .and_then(|svc| svc.predict(&x))
+            .unwrap();
+        let acc = accuracy(&y, &y_hat.iter().map(|&v| v as i32).collect());
+
+        assert!(acc >= 0.9, "accuracy ({acc}) is not larger or equal to 0.9");
+    }
+
+    /// With `tol = 2` the optimizer leaves out rows that are still off by up to `tol`, so the
+    /// rows of `sv` alone give another intercept than all the rows. With `tol = 0` it
+    /// cannot stop before the limit.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn optimizer_stops_at_the_step_limit() {
+        let (x, y) = overlapping_groups();
+        let kernel = Kernels::linear();
+        let mut sv_alone_is_worse = false;
+
+        for tol in [0.0, 2.0] {
+            let parameters = SVCParameters::default()
+                .with_c(100.0)
+                .with_tol(tol)
+                .with_seed(Some(1));
+
+            for max_steps in [0, 1, 5, 100, 1000] {
+                let mut optimizer = Optimizer::new(&x, &y, None, &parameters, &kernel, &(0, 1));
+                optimizer.remaining = max_steps;
+                optimizer.initialize().unwrap();
+                optimizer.finish().unwrap();
+                if tol == 0.0 {
+                    assert_eq!(optimizer.remaining, 0);
+                    assert_eq!(optimizer.steps, max_steps as u64);
+                }
+
+                // All the 80 training rows, also those that the optimizer discarded
+                let rows: Vec<(f64, f64)> = (0..80)
+                    .map(|i| {
+                        let (xi, yi) = optimizer.row(i);
+                        (yi, optimizer.gradient(&xi, yi).unwrap())
+                    })
+                    .collect();
+                let loss =
+                    |b: f64| -> f64 { rows.iter().map(|&(y, g)| (y * (g - b)).max(0.0)).sum() };
+
+                // No other intercept has a smaller loss over all the rows
+                let best = loss(optimizer.intercept().unwrap());
+                for &(_, g) in rows.iter() {
+                    assert!(best <= loss(g) + 1e-9, "tol {tol}, {max_steps} steps");
+                }
+
+                // The intercept from `sv` alone
+                let positive = optimizer.sv.iter().filter(|v| v.cmax > 0f64).count();
+                let mut grads: Vec<f64> = optimizer.sv.iter().map(|v| v.grad).collect();
+                grads.sort_by(f64::total_cmp);
+                let from_sv = (grads[positive - 1] + grads[positive]) / 2.0;
+                sv_alone_is_worse |= loss(from_sv) > best + 1e-6;
+            }
+        }
+        assert!(sv_alone_is_worse);
+    }
+
+    /// Reported in #703: the budget must not overflow `usize` on 32-bit targets.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn step_budget_does_not_overflow_near_the_integer_limits() {
+        // the exact value in `u128`, saturated to the width of `usize`
+        let expected = |n: usize| {
+            let exact = (n as u128 * 100).min(usize::MAX as u128);
+            exact.max(MAX_STEPS as u128) as usize
+        };
+        let limits = [
+            0,
+            1,
+            10_000,
+            10_001,
+            42_949_672,
+            42_949_673,
+            u32::MAX as usize,
+            usize::MAX / 100,
+            usize::MAX / 100 + 1,
+            usize::MAX,
+        ];
+        for n in limits {
+            assert_eq!(step_budget(n), expected(n), "{n} rows");
+        }
+        assert_eq!(step_budget(usize::MAX), usize::MAX);
+        assert_eq!(step_budget(0), MAX_STEPS);
+        // 100 * n is exact when it fits, as in LIBSVM
+        assert_eq!(step_budget(20_000), 2_000_000);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn optimizer_gives_the_same_result_with_less_memory() {
+        let (x, y) = overlapping_groups();
+        let parameters = SVCParameters::default().with_c(10.0).with_seed(Some(1));
+        let kernel = Kernels::rbf().with_gamma(0.3);
+
+        let optimize = |max_kernel_values| {
+            let mut optimizer = Optimizer::new(&x, &y, None, &parameters, &kernel, &(0, 1));
+            optimizer.max_kernel_values = max_kernel_values;
+            optimizer.optimize().unwrap()
+        };
+
+        assert_eq!(optimize(0), optimize(MAX_KERNEL_VALUES));
+        assert_eq!(optimize(1000), optimize(MAX_KERNEL_VALUES));
     }
 
     #[cfg_attr(

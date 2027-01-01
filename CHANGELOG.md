@@ -4,7 +4,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.10.3]
+
+### Changed
+- `metrics`: `Cosine` uses plain sums again for rows of up to 10,000 columns, as before 0.10.2. Longer rows keep the compensated sums. `KNNClassifier`, `KNNRegressor` and `DBSCAN` with `Cosine` take less time than in 0.10.2. For the shorter rows, the distances are those of 0.10.1. They can differ from 0.10.2 in the last digits, so of two equally near rows, another one can be chosen.
+### Fixed
+- `svm`: `SVC::fit` and `MultiClassSVC::fit` continue until the solution is optimal within `tol`. Before this change, the final optimization did only as many steps as there were support vectors, so `fit` could return a model that was far from the optimum, without an error. The effect was largest for a linear kernel with a large `C`, and for features that are not scaled: on the Pima diabetes data with `C = 100`, the test accuracy was 0.39, and is now 0.76, as in scikit-learn. `fit` also checks the training rows that it removed in the first passes. Fitted values change for all models, and when the solution reaches `tol`, `epoch` has an effect only on the training time. The number of steps in each pass has a limit (`100 * n`, at least 1,000,000, without integer overflow on 32-bit targets), so `fit` always ends. If the limit is reached, the model is an approximation that can break `tol`, and then `epoch` can change it. The intercept then is the one with the smallest hinge loss over all the training rows of the binary problem. Training can take more time, mostly for a linear kernel and features that are not scaled. Fit saved models again to use this change.
 
 ### Fixed
 - `cluster`: `DBSCAN::predict` counts only the core points within `eps`. Before this change, it also counted border points and noise, so a training sample that `fit` found to be noise could get the label of a cluster, and a sample in a cluster could get the label 0 or the label of a different cluster. The layout of saved models does not change, and models saved by earlier versions load and predict as before. Fit them again to get the correct labels.
