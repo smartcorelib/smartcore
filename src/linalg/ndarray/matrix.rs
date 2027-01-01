@@ -390,4 +390,37 @@ mod tests {
         assert!(BaseArray::is_empty(&empty));
         assert!(!BaseArray::is_empty(&non_empty));
     }
+
+    #[test]
+    fn test_gram_accumulation_order() {
+        use ndarray::ShapeBuilder;
+
+        let m_f32: f32 = (1u32 << 24) as f32;
+        let f32_c = arr2(&[[1.0_f32, m_f32], [1.0, 1.0], [1.0, -m_f32]]);
+        let f32_f = ndarray::Array2::from_shape_vec(
+            (3, 2).f(),
+            vec![1.0_f32, 1.0, 1.0, m_f32, 1.0, -m_f32],
+        )
+        .unwrap();
+        for a in [f32_c, f32_f] {
+            let gram = Array2::gram(&a);
+            assert_eq!(*BaseArray::get(&gram, (0, 1)), 0.0_f32);
+            assert_eq!(*BaseArray::get(&gram, (1, 0)), 0.0_f32);
+            assert_eq!(gram, Array2::ab(&a, true, &a, false));
+        }
+
+        let m_f64: f64 = (1u64 << 53) as f64;
+        let f64_c = arr2(&[[1.0_f64, m_f64], [1.0, 1.0], [1.0, -m_f64]]);
+        let f64_f = ndarray::Array2::from_shape_vec(
+            (3, 2).f(),
+            vec![1.0_f64, 1.0, 1.0, m_f64, 1.0, -m_f64],
+        )
+        .unwrap();
+        for a in [f64_c, f64_f] {
+            let gram = Array2::gram(&a);
+            assert_eq!(*BaseArray::get(&gram, (0, 1)), 0.0_f64);
+            assert_eq!(*BaseArray::get(&gram, (1, 0)), 0.0_f64);
+            assert_eq!(gram, Array2::ab(&a, true, &a, false));
+        }
+    }
 }

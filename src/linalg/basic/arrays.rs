@@ -1223,7 +1223,10 @@ pub trait Array2<T: Debug + Display + Copy + Sized>: MutArrayView2<T> + Sized + 
     }
     /// Compute the Gram matrix `self^T * self`.
     ///
-    /// Computes the upper triangle and mirrors each off-diagonal entry across the diagonal.
+    /// Computes the upper triangle with products accumulated in ascending row order (`0..nrows`)
+    /// and mirrors each off-diagonal entry across the diagonal. Mirroring assumes commutative
+    /// scalar multiplication (`a * b == b * a`), which is not enforced by the `Number` bound
+    /// alone.
     fn gram(&self) -> Self
     where
         T: Number,
@@ -2376,6 +2379,33 @@ mod tests {
 
         let empty_rows = DenseMatrix::<f64>::zeros(0, 3);
         assert_eq!(empty_rows.gram(), DenseMatrix::<f64>::zeros(3, 3));
+    }
+
+    #[test]
+    fn test_gram_accumulation_order() {
+        let m_f32: f32 = (1u32 << 24) as f32;
+        let f32_row_major =
+            DenseMatrix::new(3, 2, vec![1.0_f32, m_f32, 1.0, 1.0, 1.0, -m_f32], false).unwrap();
+        let f32_col_major =
+            DenseMatrix::new(3, 2, vec![1.0_f32, 1.0, 1.0, m_f32, 1.0, -m_f32], true).unwrap();
+        for a in [f32_row_major, f32_col_major] {
+            let gram = a.gram();
+            assert_eq!(*gram.get((0, 1)), 0.0_f32);
+            assert_eq!(*gram.get((1, 0)), 0.0_f32);
+            assert_eq!(gram, a.ab(true, &a, false));
+        }
+
+        let m_f64: f64 = (1u64 << 53) as f64;
+        let f64_row_major =
+            DenseMatrix::new(3, 2, vec![1.0_f64, m_f64, 1.0, 1.0, 1.0, -m_f64], false).unwrap();
+        let f64_col_major =
+            DenseMatrix::new(3, 2, vec![1.0_f64, 1.0, 1.0, m_f64, 1.0, -m_f64], true).unwrap();
+        for a in [f64_row_major, f64_col_major] {
+            let gram = a.gram();
+            assert_eq!(*gram.get((0, 1)), 0.0_f64);
+            assert_eq!(*gram.get((1, 0)), 0.0_f64);
+            assert_eq!(gram, a.ab(true, &a, false));
+        }
     }
 
     #[test]
