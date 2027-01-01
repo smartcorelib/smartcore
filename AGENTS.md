@@ -71,9 +71,10 @@ When touching feature-gated code, run at least `cargo build --all-features` and 
 ## Fail early on invalid input
 
 Callers must supply inputs that meet each method's documented requirements.
-If a method detects a violation, stop and panic at the first point where
-the violation is clear. Document the condition in the method's `# Panics`
-section. For example, check a required matrix width before processing rows.
+If a method detects a violation, stop at the first point where the violation
+is clear. Return an `Err` if the method returns `Result`. Otherwise panic,
+and document the condition in the method's `# Panics` section. For example,
+check a required matrix width before processing rows.
 
 Keep the library lightweight. Use information already available to the
 method. Avoid extra data passes or allocations to detect every possible
