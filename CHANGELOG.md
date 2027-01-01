@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `metrics`: `Cosine` uses plain sums again for rows of up to 10,000 columns, as before 0.10.2. Longer rows keep the compensated sums. `KNNClassifier`, `KNNRegressor` and `DBSCAN` with `Cosine` take less time than in 0.10.2. For the shorter rows, the distances are those of 0.10.1. They can differ from 0.10.2 in the last digits, so of two equally near rows, another one can be chosen.
+
 ## [0.10.2] - Unreleased
 
 ### Added
