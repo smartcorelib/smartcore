@@ -8,6 +8,8 @@
 //!
 //! For binary classification, this is the F-measure of the positive class (assumed to be 1.0).
 //! For multiclass, this is the macro-averaged F-measure (mean of the per-class F-measures).
+//! Two classes are scored as binary only if `y_true` contains the label 1. For two other labels,
+//! such as 0 and 2, this is the macro average, as for multiclass.
 //!
 //! Example:
 //!
@@ -275,6 +277,22 @@ mod tests {
         // Class 0: 0.8, class 2: 2/3
         assert!((score - (0.8 + 2.0 / 3.0) / 2.0).abs() < 1e-8);
         assert!((perfect - 1.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn f1_positive_label_only_predicted() {
+        // Only y_true decides, so a predicted 1 does not select binary scoring.
+        let y_true: Vec<i32> = vec![0, 2];
+        let y_pred: Vec<i32> = vec![0, 1];
+
+        let score: f64 = F1::new_with(1.0).get_score(&y_true, &y_pred);
+
+        // Class 0: 1, class 2: 0
+        assert!((score - 0.5).abs() < 1e-8);
     }
 
     #[cfg_attr(
