@@ -54,16 +54,26 @@
 //! .unwrap();
 //!
 //! let y_hat = clf.predict(&x).unwrap();
+//! assert_eq!(y_hat, y);
 //! ```
+//!
+//! ## Notes:
+//!
+//! * For more than two classes, `LogLoss` trains a joint softmax model, while
+//!   `Hinge` trains a one-vs-rest model. This differs from scikit-learn, where
+//!   `SGDClassifier` is one-vs-rest for every loss.
+//! * The learning rate is constant: there is no decay schedule and no feature
+//!   scaling. Results depend strongly on feature scale, so standardize the
+//!   input when needed.
+//! * `partial_fit` makes a single pass over the supplied batch. The first batch
+//!   must contain at least two classes; later batches may only use classes seen
+//!   in that first batch.
 //!
 //! ## References:
 //!
 //! * ["Stochastic Gradient Descent", L. Bottou, in *Advanced Lectures on Machine Learning*, 2012](https://leon.bottou.org/publications/pdf/online-1998.pdf)
 //! * ["An Introduction to Statistical Learning", James G., Witten D., Hastie T., Tibshirani R., 4. Classification](http://faculty.marshall.usc.edu/gareth-james/ISL/)
 //!
-//! <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
-//! <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
-use core::cmp::Ordering;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
@@ -91,6 +101,7 @@ pub enum SGDLoss {
 }
 
 /// Parameters for [`SGDClassifier`].
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
@@ -171,6 +182,7 @@ impl<T: Number + FloatNumber + RealNumber> SGDClassifierParameters<T> {
 }
 
 /// Search parameters for [`SGDClassifier`].
+#[non_exhaustive]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
@@ -207,10 +219,50 @@ impl<T: Number + FloatNumber + RealNumber> Default for SGDClassifierSearchParame
     }
 }
 
+impl<T: Number + FloatNumber + RealNumber> SGDClassifierSearchParameters<T> {
+    /// Grid values for the L2 regularization parameter.
+    pub fn with_alpha(mut self, alpha: Vec<T>) -> Self {
+        self.alpha = alpha;
+        self
+    }
+    /// Grid values for whether to fit an intercept term.
+    pub fn with_fit_intercept(mut self, fit_intercept: Vec<bool>) -> Self {
+        self.fit_intercept = fit_intercept;
+        self
+    }
+    /// Grid values for the number of passes over the training data.
+    pub fn with_max_iter(mut self, max_iter: Vec<usize>) -> Self {
+        self.max_iter = max_iter;
+        self
+    }
+    /// Grid values for the stopping tolerance.
+    pub fn with_tol(mut self, tol: Vec<T>) -> Self {
+        self.tol = tol;
+        self
+    }
+    /// Grid values for the step size.
+    pub fn with_learning_rate(mut self, learning_rate: Vec<T>) -> Self {
+        self.learning_rate = learning_rate;
+        self
+    }
+    /// Grid values for the shuffle seed.
+    pub fn with_seed(mut self, seed: Vec<Option<u64>>) -> Self {
+        self.seed = seed;
+        self
+    }
+    /// Grid values for the loss function.
+    pub fn with_loss(mut self, loss: Vec<SGDLoss>) -> Self {
+        self.loss = loss;
+        self
+    }
+}
+
 /// Iterator over [`SGDClassifierSearchParameters`].
 pub struct SGDClassifierSearchParametersIterator<T: Number + FloatNumber + RealNumber> {
-    items: Vec<SGDClassifierParameters<T>>,
-    index: usize,
+    params: SGDClassifierSearchParameters<T>,
+    lengths: [usize; 7],
+    total: usize,
+    current: usize,
 }
 
 impl<T: Number + FloatNumber + RealNumber> IntoIterator for SGDClassifierSearchParameters<T> {
@@ -218,31 +270,22 @@ impl<T: Number + FloatNumber + RealNumber> IntoIterator for SGDClassifierSearchP
     type IntoIter = SGDClassifierSearchParametersIterator<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        let mut items = Vec::new();
-        for &alpha in &self.alpha {
-            for &fit_intercept in &self.fit_intercept {
-                for &max_iter in &self.max_iter {
-                    for &tol in &self.tol {
-                        for &learning_rate in &self.learning_rate {
-                            for &seed in &self.seed {
-                                for &loss in &self.loss {
-                                    items.push(SGDClassifierParameters {
-                                        alpha,
-                                        fit_intercept,
-                                        max_iter,
-                                        tol,
-                                        learning_rate,
-                                        seed,
-                                        loss,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        let lengths = [
+            self.alpha.len(),
+            self.fit_intercept.len(),
+            self.max_iter.len(),
+            self.tol.len(),
+            self.learning_rate.len(),
+            self.seed.len(),
+            self.loss.len(),
+        ];
+        let total = lengths.iter().copied().product();
+        SGDClassifierSearchParametersIterator {
+            params: self,
+            lengths,
+            total,
+            current: 0,
         }
-        SGDClassifierSearchParametersIterator { items, index: 0 }
     }
 }
 
@@ -250,11 +293,34 @@ impl<T: Number + FloatNumber + RealNumber> Iterator for SGDClassifierSearchParam
     type Item = SGDClassifierParameters<T>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.items.len() {
+        if self.current >= self.total {
             return None;
         }
-        let item = self.items[self.index].clone();
-        self.index += 1;
+        let mut rem = self.current;
+        let i_loss = rem % self.lengths[6];
+        rem /= self.lengths[6];
+        let i_seed = rem % self.lengths[5];
+        rem /= self.lengths[5];
+        let i_lr = rem % self.lengths[4];
+        rem /= self.lengths[4];
+        let i_tol = rem % self.lengths[3];
+        rem /= self.lengths[3];
+        let i_max = rem % self.lengths[2];
+        rem /= self.lengths[2];
+        let i_fit = rem % self.lengths[1];
+        rem /= self.lengths[1];
+        let i_alpha = rem % self.lengths[0];
+
+        let item = SGDClassifierParameters {
+            alpha: self.params.alpha[i_alpha],
+            fit_intercept: self.params.fit_intercept[i_fit],
+            max_iter: self.params.max_iter[i_max],
+            tol: self.params.tol[i_tol],
+            learning_rate: self.params.learning_rate[i_lr],
+            seed: self.params.seed[i_seed],
+            loss: self.params.loss[i_loss],
+        };
+        self.current += 1;
         Some(item)
     }
 }
@@ -281,6 +347,16 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
     PartialEq for SGDClassifier<TX, TY, X, Y>
 {
     fn eq(&self, other: &Self) -> bool {
+        if self.classes.is_none() || other.classes.is_none() {
+            return self.classes.is_none()
+                && other.classes.is_none()
+                && self.coefficients.is_none()
+                && other.coefficients.is_none()
+                && self.intercept.is_none()
+                && other.intercept.is_none()
+                && self.num_classes == other.num_classes
+                && self.num_attributes == other.num_attributes;
+        }
         if self.num_classes != other.num_classes
             || self.num_attributes != other.num_attributes
             || self.classes().len() != other.classes().len()
@@ -345,6 +421,37 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
         y: &Y,
         parameters: SGDClassifierParameters<TX>,
     ) -> Result<SGDClassifier<TX, TY, X, Y>, Failed> {
+        let epochs = parameters.max_iter;
+        let mut model = Self::new();
+        model.train(x, y, parameters, epochs)?;
+        Ok(model)
+    }
+
+    fn validate_parameters(parameters: &SGDClassifierParameters<TX>) -> Result<(), Failed> {
+        if parameters.max_iter == 0 {
+            return Err(Failed::fit("max_iter should be positive"));
+        }
+        if !parameters.learning_rate.is_finite() || parameters.learning_rate <= TX::zero() {
+            return Err(Failed::fit("learning_rate should be finite and positive"));
+        }
+        if !parameters.alpha.is_finite() || parameters.alpha < TX::zero() {
+            return Err(Failed::fit("alpha should be finite and non-negative"));
+        }
+        if !parameters.tol.is_finite() || parameters.tol < TX::zero() {
+            return Err(Failed::fit("tol should be finite and non-negative"));
+        }
+        Ok(())
+    }
+
+    fn train(
+        &mut self,
+        x: &X,
+        y: &Y,
+        parameters: SGDClassifierParameters<TX>,
+        epochs: usize,
+    ) -> Result<(), Failed> {
+        Self::validate_parameters(&parameters)?;
+
         let (x_nrows, num_attributes) = x.shape();
         let y_nrows = y.shape();
 
@@ -356,82 +463,140 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
         if x_nrows == 0 {
             return Err(Failed::fit("Number of rows of X should be positive"));
         }
-        if parameters.max_iter == 0 {
-            return Err(Failed::fit("max_iter should be positive"));
-        }
-        if parameters.learning_rate <= TX::zero() {
-            return Err(Failed::fit("learning_rate should be positive"));
-        }
-        if parameters.alpha < TX::zero() {
-            return Err(Failed::fit("alpha should be non-negative"));
-        }
-        if parameters.tol < TX::zero() {
-            return Err(Failed::fit("tol should be non-negative"));
-        }
 
-        let classes = y.unique();
-        let k = classes.len();
-        match k.cmp(&2) {
-            Ordering::Less => Err(Failed::fit(&format!(
-                "incorrect number of classes: {k}. Should be >= 2."
-            ))),
-            _ => {
-                let mut yi: Vec<usize> = vec![0; y_nrows];
-                for (i, yi_i) in yi.iter_mut().enumerate().take(y_nrows) {
-                    let yc = y.get(i);
-                    *yi_i = classes
-                        .iter()
-                        .position(|c| yc == c)
-                        .ok_or_else(|| Failed::fit("Failed to map class label"))?;
+        // Finite data check.
+        for i in 0..x_nrows {
+            for j in 0..num_attributes {
+                if !x.get((i, j)).is_finite() {
+                    return Err(Failed::fit("X and y should only contain finite values"));
                 }
-
-                let n_classes_out = if k == 2 { 1 } else { k };
-                let mut w = vec![TX::zero(); n_classes_out * num_attributes];
-                let mut b = vec![TX::zero(); n_classes_out];
-
-                let mut rng = get_rng_impl(parameters.seed);
-                let mut indices: Vec<usize> = (0..x_nrows).collect();
-                let mut prev_loss = TX::infinity();
-
-                for _epoch in 0..parameters.max_iter {
-                    indices.shuffle(&mut rng);
-                    for &idx in &indices {
-                        Self::sgd_step(
-                            x,
-                            idx,
-                            yi[idx],
-                            k,
-                            num_attributes,
-                            &parameters,
-                            &mut w,
-                            &mut b,
-                        );
-                    }
-
-                    if parameters.tol > TX::zero() {
-                        let loss = Self::epoch_loss(x, &yi, k, num_attributes, &parameters, &w, &b);
-                        let change = (prev_loss - loss).abs();
-                        if _epoch > 0 && change <= parameters.tol {
-                            break;
-                        }
-                        prev_loss = loss;
-                    }
+            }
+            if let Some(value) = TX::from(*y.get(i)) {
+                if !value.is_finite() {
+                    return Err(Failed::fit("X and y should only contain finite values"));
                 }
-
-                let weights = X::from_iterator(w.into_iter(), n_classes_out, num_attributes, 0);
-                let intercept = X::from_iterator(b.into_iter(), n_classes_out, 1, 0);
-
-                Ok(SGDClassifier {
-                    coefficients: Some(weights),
-                    intercept: Some(intercept),
-                    classes: Some(classes),
-                    num_attributes,
-                    num_classes: k,
-                    _phantom_tx: PhantomData,
-                    _phantom_y: PhantomData,
-                })
             }
         }
+
+        let classes = match &self.classes {
+            None => {
+                let classes = y.unique();
+                let k = classes.len();
+                if k < 2 {
+                    return Err(Failed::fit(&format!(
+                        "incorrect number of classes: {k}. Should be >= 2."
+                    )));
+                }
+                let n_classes_out = if k == 2 { 1 } else { k };
+                // Validate malformed state before modifying.
+                if let Some(coeffs) = &self.coefficients {
+                    let (r, c) = coeffs.shape();
+                    if r != n_classes_out || c != num_attributes {
+                        return Err(Failed::fit(
+                            "coefficients shape does not match model metadata",
+                        ));
+                    }
+                }
+                if let Some(intercept) = &self.intercept {
+                    let (r, c) = intercept.shape();
+                    if r != n_classes_out || c != 1 {
+                        return Err(Failed::fit("intercept shape does not match model metadata"));
+                    }
+                }
+                // Defer all model-state mutations until training succeeds.
+                classes
+            }
+            Some(known) => {
+                if num_attributes != self.num_attributes {
+                    return Err(Failed::fit(&format!(
+                        "Number of features of X ({num_attributes}) doesn't match number of features of training data ({}).",
+                        self.num_attributes
+                    )));
+                }
+                for i in 0..y_nrows {
+                    let yc = y.get(i);
+                    if !known.iter().any(|c| c == yc) {
+                        return Err(Failed::fit("y contains unknown class label"));
+                    }
+                }
+                known.clone()
+            }
+        };
+
+        let k = classes.len();
+        let mut yi: Vec<usize> = vec![0; y_nrows];
+        for (i, yi_i) in yi.iter_mut().enumerate().take(y_nrows) {
+            let yc = y.get(i);
+            *yi_i = classes
+                .iter()
+                .position(|c| yc == c)
+                .ok_or_else(|| Failed::fit("Failed to map class label"))?;
+        }
+
+        let n_classes_out = if k == 2 { 1 } else { k };
+        let mut w: Vec<TX> = match &self.coefficients {
+            Some(coeffs) => coeffs.iterator(0).copied().collect(),
+            None => vec![TX::zero(); n_classes_out * num_attributes],
+        };
+        let mut b: Vec<TX> = match &self.intercept {
+            Some(intercept) => intercept.iterator(0).copied().collect(),
+            None => vec![TX::zero(); n_classes_out],
+        };
+        if w.len() != n_classes_out * num_attributes {
+            return Err(Failed::fit(
+                "coefficients shape does not match model metadata",
+            ));
+        }
+        if b.len() != n_classes_out {
+            return Err(Failed::fit("intercept shape does not match model metadata"));
+        }
+
+        let mut rng = get_rng_impl(parameters.seed);
+        let mut indices: Vec<usize> = (0..x_nrows).collect();
+        let mut prev_loss = TX::infinity();
+        let mut scores = vec![TX::zero(); k];
+
+        for epoch in 0..epochs {
+            indices.shuffle(&mut rng);
+            for &idx in &indices {
+                Self::sgd_step(
+                    x,
+                    idx,
+                    yi[idx],
+                    k,
+                    num_attributes,
+                    &parameters,
+                    &mut w,
+                    &mut b,
+                    &mut scores,
+                );
+            }
+
+            if parameters.tol > TX::zero() {
+                let loss = Self::epoch_loss(x, &yi, k, num_attributes, &parameters, &w, &b);
+                let change = (prev_loss - loss).abs();
+                if epoch > 0 && change <= parameters.tol {
+                    break;
+                }
+                prev_loss = loss;
+            }
+        }
+
+        if w.iter().any(|v| !v.is_finite()) || b.iter().any(|v| !v.is_finite()) {
+            return Err(Failed::fit("The fitted weights are not finite"));
+        }
+
+        self.coefficients = Some(X::from_iterator(
+            w.into_iter(),
+            n_classes_out,
+            num_attributes,
+            0,
+        ));
+        self.intercept = Some(X::from_iterator(b.into_iter(), n_classes_out, 1, 0));
+        self.num_attributes = num_attributes;
+        self.num_classes = k;
+        self.classes = Some(classes);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -444,6 +609,7 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
         parameters: &SGDClassifierParameters<TX>,
         w: &mut [TX],
         b: &mut [TX],
+        scores: &mut Vec<TX>,
     ) {
         let lr = parameters.learning_rate;
         let alpha = parameters.alpha;
@@ -472,7 +638,7 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
                     let margin = y * score;
                     if margin < TX::one() {
                         // dL/dscore = -y, so gradient contribution is -y*x
-                        Self::apply_hinge_update(
+                        Self::apply_update(
                             x,
                             row,
                             0,
@@ -494,7 +660,9 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
             // multiclass
             match parameters.loss {
                 SGDLoss::LogLoss => {
-                    let mut scores = vec![TX::zero(); n_classes];
+                    for score_c in scores.iter_mut().take(n_classes) {
+                        *score_c = TX::zero();
+                    }
                     for (c, score_c) in scores.iter_mut().enumerate().take(n_classes) {
                         *score_c = Self::dot_row(x, row, c, n_features, w) + b[c];
                     }
@@ -523,7 +691,7 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
                         let y = if y_idx == c { TX::one() } else { -TX::one() };
                         let margin = y * score;
                         if margin < TX::one() {
-                            Self::apply_hinge_update(
+                            Self::apply_update(
                                 x,
                                 row,
                                 c,
@@ -573,29 +741,6 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
         }
         if fit_intercept {
             b[class_idx] -= lr * d;
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn apply_hinge_update(
-        x: &X,
-        row: usize,
-        class_idx: usize,
-        n_features: usize,
-        lr: TX,
-        alpha: TX,
-        d_score: TX, // -y
-        w: &mut [TX],
-        b: &mut [TX],
-        fit_intercept: bool,
-    ) {
-        let offset = class_idx * n_features;
-        for j in 0..n_features {
-            let grad = d_score * *x.get((row, j)) + alpha * w[offset + j];
-            w[offset + j] -= lr * grad;
-        }
-        if fit_intercept {
-            b[class_idx] -= lr * d_score;
         }
     }
 
@@ -749,131 +894,8 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
         y: &Y,
         parameters: SGDClassifierParameters<TX>,
     ) -> Result<(), Failed> {
-        let (x_nrows, num_attributes) = x.shape();
-        let y_nrows = y.shape();
-        if x_nrows != y_nrows {
-            return Err(Failed::fit(
-                "Number of rows of X doesn't match number of rows of Y",
-            ));
-        }
-        if x_nrows == 0 {
-            return Err(Failed::fit("Number of rows of X should be positive"));
-        }
-        if parameters.max_iter == 0 {
-            return Err(Failed::fit("max_iter should be positive"));
-        }
-        if parameters.learning_rate <= TX::zero() {
-            return Err(Failed::fit("learning_rate should be positive"));
-        }
-        if parameters.alpha < TX::zero() {
-            return Err(Failed::fit("alpha should be non-negative"));
-        }
-        if parameters.tol < TX::zero() {
-            return Err(Failed::fit("tol should be non-negative"));
-        }
-
-        let classes = match &self.classes {
-            None => {
-                let classes = y.unique();
-                let k = classes.len();
-                if k < 2 {
-                    return Err(Failed::fit(&format!(
-                        "incorrect number of classes: {k}. Should be >= 2."
-                    )));
-                }
-                let n_classes_out = if k == 2 { 1 } else { k };
-                self.coefficients = Some(X::zeros(n_classes_out, num_attributes));
-                self.intercept = Some(X::zeros(n_classes_out, 1));
-                self.num_attributes = num_attributes;
-                self.num_classes = k;
-                self.classes = Some(classes.clone());
-                classes
-            }
-            Some(known) => {
-                if num_attributes != self.num_attributes {
-                    return Err(Failed::fit(&format!(
-                        "Number of features of X ({num_attributes}) doesn't match number of features of training data ({}).",
-                        self.num_attributes
-                    )));
-                }
-                // verify classes
-                for i in 0..y_nrows {
-                    let yc = y.get(i);
-                    if !known.iter().any(|c| c == yc) {
-                        return Err(Failed::fit("y contains unknown class label"));
-                    }
-                }
-                known.clone()
-            }
-        };
-
-        let k = self.num_classes;
-        let mut yi: Vec<usize> = vec![0; y_nrows];
-        for (i, yi_i) in yi.iter_mut().enumerate().take(y_nrows) {
-            let yc = y.get(i);
-            *yi_i = classes
-                .iter()
-                .position(|c| yc == c)
-                .ok_or_else(|| Failed::fit("Failed to map class label"))?;
-        }
-
-        let n_classes_out = if k == 2 { 1 } else { k };
-        let mut w: Vec<TX> = self
-            .coefficients
-            .as_ref()
-            .unwrap()
-            .iterator(0)
-            .copied()
-            .collect();
-        let mut b: Vec<TX> = self
-            .intercept
-            .as_ref()
-            .unwrap()
-            .iterator(0)
-            .copied()
-            .collect();
-        if w.len() != n_classes_out * num_attributes {
-            w = vec![TX::zero(); n_classes_out * num_attributes];
-        }
-        if b.len() != n_classes_out {
-            b = vec![TX::zero(); n_classes_out];
-        }
-
-        let mut rng = get_rng_impl(parameters.seed);
-        let mut indices: Vec<usize> = (0..x_nrows).collect();
-        let mut prev_loss = TX::infinity();
-        for _epoch in 0..parameters.max_iter {
-            indices.shuffle(&mut rng);
-            for &idx in &indices {
-                Self::sgd_step(
-                    x,
-                    idx,
-                    yi[idx],
-                    k,
-                    num_attributes,
-                    &parameters,
-                    &mut w,
-                    &mut b,
-                );
-            }
-            if parameters.tol > TX::zero() {
-                let loss = Self::epoch_loss(x, &yi, k, num_attributes, &parameters, &w, &b);
-                let change = (prev_loss - loss).abs();
-                if _epoch > 0 && change <= parameters.tol {
-                    break;
-                }
-                prev_loss = loss;
-            }
-        }
-
-        self.coefficients = Some(X::from_iterator(
-            w.into_iter(),
-            n_classes_out,
-            num_attributes,
-            0,
-        ));
-        self.intercept = Some(X::from_iterator(b.into_iter(), n_classes_out, 1, 0));
-        Ok(())
+        // `partial_fit` makes a single pass over the supplied batch.
+        self.train(x, y, parameters, 1)
     }
 }
 

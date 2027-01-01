@@ -614,7 +614,7 @@ mod tests {
         .unwrap();
         let design = LazyDesign::new(&x, Some(vec![1e12 + 1., 1e12 + 2.]), Some(vec![2., 4.]));
         assert_eq!(design.matvec(&vec![2., -1.]), vec![-0.5, 0., 1.]);
-        assert_eq!(design.transpose_matvec(&vec![1., -2., 3.]), vec![3.5, 4.5]);
+        assert_eq!(design.transpose_matvec(&[1., -2., 3.]), vec![3.5, 4.5]);
         let nonbinary = LazyDesign::new(&x, Some(vec![1e12 + 1., 1e12 + 2.]), Some(vec![3., 7.]));
         let mut eager = x.clone();
         eager.scale_mut(&[1e12 + 1., 1e12 + 2.], &[3., 7.], 0);
