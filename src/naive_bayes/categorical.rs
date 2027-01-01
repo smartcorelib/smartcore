@@ -133,13 +133,11 @@ impl<T: Number + Unsigned> NBDistribution<T, T> for CategoricalNBDistribution<T>
             for (feature, coefficients) in self.coefficients.iter().take(n_features).enumerate() {
                 let value = j.get(feature).to_usize().unwrap();
                 let coefficients = &coefficients[class_index];
+                // A category above the largest one in the training data says nothing about the class.
                 if coefficients.len() > value {
                     likelihood += coefficients[value];
-                } else {
-                    return 0f64;
                 }
             }
-            // Keep the bounds check after the early return for an unseen category.
             assert!(n_features <= self.coefficients.len());
             likelihood
         } else {
@@ -618,6 +616,21 @@ mod tests {
         let bytes = postcard::to_allocvec(&cnb).unwrap();
         let deserialized_cnb = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(cnb, deserialized_cnb);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn new_category_does_not_hide_other_features() {
+        let x = DenseMatrix::from_2d_array(&[&[0, 0], &[1, 0], &[0, 0], &[1, 1], &[0, 1]]).unwrap();
+        let y: Vec<u32> = vec![0, 0, 0, 1, 1];
+
+        let cnb = CategoricalNB::fit(&x, &y, Default::default()).unwrap();
+        // The first feature has a category that is not in the training data.
+        let x_new = DenseMatrix::from_2d_array(&[&[2, 0], &[2, 1]]).unwrap();
+        assert_eq!(cnb.predict(&x_new).unwrap(), vec![0, 1]);
     }
 
     #[cfg_attr(
