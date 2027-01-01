@@ -772,38 +772,41 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
             return Err(Failed::fit("tol should be non-negative"));
         }
 
-        if self.classes.is_none() {
-            let classes = y.unique();
-            let k = classes.len();
-            if k < 2 {
-                return Err(Failed::fit(&format!(
-                    "incorrect number of classes: {k}. Should be >= 2."
-                )));
-            }
-            let n_classes_out = if k == 2 { 1 } else { k };
-            self.coefficients = Some(X::zeros(n_classes_out, num_attributes));
-            self.intercept = Some(X::zeros(n_classes_out, 1));
-            self.classes = Some(classes);
-            self.num_attributes = num_attributes;
-            self.num_classes = k;
-        } else {
-            if num_attributes != self.num_attributes {
-                return Err(Failed::fit(&format!(
-                    "Number of features of X ({num_attributes}) doesn't match number of features of training data ({}).",
-                    self.num_attributes
-                )));
-            }
-            // verify classes
-            let known = self.classes.as_ref().unwrap();
-            for i in 0..y_nrows {
-                let yc = y.get(i);
-                if !known.iter().any(|c| c == yc) {
-                    return Err(Failed::fit("y contains unknown class label"));
+        let classes = match &self.classes {
+            None => {
+                let classes = y.unique();
+                let k = classes.len();
+                if k < 2 {
+                    return Err(Failed::fit(&format!(
+                        "incorrect number of classes: {k}. Should be >= 2."
+                    )));
                 }
+                let n_classes_out = if k == 2 { 1 } else { k };
+                self.coefficients = Some(X::zeros(n_classes_out, num_attributes));
+                self.intercept = Some(X::zeros(n_classes_out, 1));
+                self.num_attributes = num_attributes;
+                self.num_classes = k;
+                self.classes = Some(classes.clone());
+                classes
             }
-        }
+            Some(known) => {
+                if num_attributes != self.num_attributes {
+                    return Err(Failed::fit(&format!(
+                        "Number of features of X ({num_attributes}) doesn't match number of features of training data ({}).",
+                        self.num_attributes
+                    )));
+                }
+                // verify classes
+                for i in 0..y_nrows {
+                    let yc = y.get(i);
+                    if !known.iter().any(|c| c == yc) {
+                        return Err(Failed::fit("y contains unknown class label"));
+                    }
+                }
+                known.clone()
+            }
+        };
 
-        let classes = self.classes.as_ref().unwrap().clone();
         let k = self.num_classes;
         let mut yi: Vec<usize> = vec![0; y_nrows];
         for (i, yi_i) in yi.iter_mut().enumerate().take(y_nrows) {
@@ -874,7 +877,6 @@ impl<TX: Number + FloatNumber + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: 
     }
 }
 
-#[cfg(test)]
 #[cfg(test)]
 mod tests {
     use super::*;

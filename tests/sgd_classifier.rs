@@ -242,3 +242,94 @@ fn sgd_classifier_shape_mismatch() {
         .unwrap();
     assert!(err.to_string().contains("doesn't match"));
 }
+
+#[test]
+fn sgd_classifier_partial_fit_from_new() {
+    use smartcore::api::SupervisedEstimator;
+
+    let x1 = DenseMatrix::from_2d_array(&[
+        &[5.1, 3.5, 1.4, 0.2],
+        &[4.9, 3.0, 1.4, 0.2],
+        &[4.7, 3.2, 1.3, 0.2],
+        &[4.6, 3.1, 1.5, 0.2],
+        &[5.0, 3.6, 1.4, 0.2],
+        &[7.0, 3.2, 4.7, 1.4],
+        &[6.4, 3.2, 4.5, 1.5],
+        &[6.9, 3.1, 4.9, 1.5],
+        &[5.5, 2.3, 4.0, 1.3],
+        &[6.5, 2.8, 4.6, 1.5],
+    ])
+    .unwrap();
+    let y1 = vec![0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+
+    let x2 = DenseMatrix::from_2d_array(&[
+        &[5.4, 3.9, 1.7, 0.4],
+        &[4.6, 3.4, 1.4, 0.3],
+        &[5.0, 3.4, 1.5, 0.2],
+        &[4.4, 2.9, 1.4, 0.2],
+        &[4.9, 3.1, 1.5, 0.1],
+        &[5.7, 2.8, 4.5, 1.3],
+        &[6.3, 3.3, 4.7, 1.6],
+        &[4.9, 2.4, 3.3, 1.0],
+        &[6.6, 2.9, 4.6, 1.3],
+        &[5.2, 2.7, 3.9, 1.4],
+    ])
+    .unwrap();
+    let y2 = vec![0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+
+    let params = SGDClassifierParameters::default()
+        .with_loss(SGDLoss::LogLoss)
+        .with_alpha(0.001)
+        .with_learning_rate(0.05)
+        .with_max_iter(200)
+        .with_seed(42);
+
+    let mut clf: SGDClassifier<f64, i32, DenseMatrix<f64>, Vec<i32>> = SGDClassifier::new();
+    clf.partial_fit(&x1, &y1, params.clone()).unwrap();
+    clf.partial_fit(&x2, &y2, params.clone()).unwrap();
+
+    let y_hat = clf.predict(&x1).unwrap();
+    let correct = y1.iter().zip(y_hat.iter()).filter(|(a, b)| a == b).count();
+    assert!(
+        correct as f64 / y1.len() as f64 >= 0.9,
+        "expected good accuracy after partial_fit from new, got {correct}/{}",
+        y1.len()
+    );
+
+    let bad_features = DenseMatrix::from_2d_array(&[&[1.0, 2.0, 3.0]]).unwrap();
+    let err = clf
+        .partial_fit(&bad_features, &vec![0], params.clone())
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("doesn't match"));
+
+    let unknown_label = DenseMatrix::from_2d_array(&[&[5.0, 3.4, 1.5, 0.2]]).unwrap();
+    let err = clf
+        .partial_fit(&unknown_label, &vec![2], params)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("unknown class label"));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn sgd_classifier_serde_roundtrip() {
+    let (x, y) = iris_binary();
+    let clf = SGDClassifier::fit(
+        &x,
+        &y,
+        SGDClassifierParameters::default()
+            .with_loss(SGDLoss::LogLoss)
+            .with_alpha(0.001)
+            .with_learning_rate(0.05)
+            .with_max_iter(100)
+            .with_seed(42),
+    )
+    .unwrap();
+
+    let json = serde_json::to_string(&clf).unwrap();
+    let restored: SGDClassifier<f64, i32, DenseMatrix<f64>, Vec<i32>> =
+        serde_json::from_str(&json).unwrap();
+    assert_eq!(clf.classes(), restored.classes());
+    assert_eq!(clf.predict(&x).unwrap(), restored.predict(&x).unwrap());
+}
