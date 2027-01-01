@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `svm`: `SVC::fit` and `MultiClassSVC::fit` continue until the solution is optimal within `tol`. Before this change, the final optimization did only as many steps as there were support vectors, so `fit` could return a model that was far from the optimum, without an error. The effect was largest for a linear kernel with a large `C`, and for features that are not scaled: on the Pima diabetes data with `C = 100`, the test accuracy was 0.39, and is now 0.76, as in scikit-learn. `fit` also checks the training rows that it removed in the first passes. Fitted values change for all models, and when the solution reaches `tol`, `epoch` has an effect only on the training time. The number of steps in each pass has a limit (`100 * n`, at least 1,000,000, without integer overflow on 32-bit targets), so `fit` always ends. If the limit is reached, the model is an approximation that can break `tol`, and then `epoch` can change it. The intercept then is the one with the smallest hinge loss over all the training rows of the binary problem. Training can take more time, mostly for a linear kernel and features that are not scaled. Fit saved models again to use this change.
+
 ## [0.10.2] - Unreleased
 
 ### Added
