@@ -24,7 +24,7 @@
 //! The optimizer first makes a number of passes through the training examples, which you can choose with the `epoch` parameter of the classifier.
 //! Then it continues until the solution is optimal within `tol`, for all training examples.
 //!
-//! The number of optimization steps has a limit, so that training always ends. If the optimizer reaches the limit, the model is an approximation.
+//! The number of optimization steps in a pass has a limit, so that training always ends. If the optimizer reaches the limit, the model is an approximation that can break `tol`, and `epoch` can change it.
 //! This can occur when the features have large values and the kernel is linear or polynomial, or when `C` is large. Scale the features in this case, for example with
 //! [`StandardScaler`](crate::preprocessing::numerical::StandardScaler). This also makes training faster.
 //!
@@ -299,7 +299,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
 #[must_use]
 pub struct SVCParameters<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
     /// Number of passes through the training data before the final optimization. It has an effect
-    /// on the training time, but not on the accuracy of the solution, which depends on `tol`.
+    /// on the training time. The solution is optimal within `tol` when the optimizer reaches
+    /// `tol` before its step limit; then `epoch` does not change the accuracy of the solution.
+    /// If the limit is reached first, the result is an approximation that can break `tol`,
+    /// and it can depend on `epoch`.
     pub epoch: usize,
     /// Regularization parameter.
     pub c: TX,
@@ -359,13 +362,19 @@ struct SupportVector {
 /// optimization. The limit is `100 * n` for more than 10,000 rows, as in LIBSVM.
 const MAX_STEPS: usize = 1_000_000;
 
+/// Returns the limit for the number of steps in one pass, for `n` rows. `100 * n` saturates,
+/// because it can overflow `usize` on 32-bit targets (from 42,949,673 rows).
+fn step_budget(n: usize) -> usize {
+    MAX_STEPS.max(n.saturating_mul(100))
+}
+
 /// Limit for the number of kernel values that the optimizer keeps (64 MiB).
 const MAX_KERNEL_VALUES: usize = 1 << 23;
 
 /// The kernel values of a support vector with each support vector.
 struct KernelRow {
     values: Vec<f64>,
-    last_step: usize,
+    last_step: u64,
 }
 
 struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>> {
@@ -385,10 +394,11 @@ struct Optimizer<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y
     /// Rows of kernel values, by position in `sv`. A change of `sv` clears them.
     kernel_rows: HashMap<usize, KernelRow>,
     max_kernel_values: usize,
-    steps: usize,
+    /// Clock of `KernelRow::last_step`. It is not part of the step limit.
+    steps: u64,
     max_steps: usize,
-    /// `smo` takes no more steps when `steps` reaches this value.
-    step_limit: usize,
+    /// Steps left in the current pass. `smo` takes no more steps when this is zero.
+    remaining: usize,
 }
 
 impl<TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>>
@@ -746,21 +756,21 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             kernel_rows: HashMap::new(),
             max_kernel_values: MAX_KERNEL_VALUES,
             steps: 0,
-            max_steps: MAX_STEPS.max(100 * n),
-            step_limit: 0,
+            max_steps: step_budget(n),
+            remaining: 0,
         }
     }
 
     fn optimize(mut self) -> Result<(Vec<Vec<TX>>, Vec<TX>, TX), Failed> {
         let (n, _) = self.x.shape();
 
-        self.step_limit = self.steps + self.max_steps;
+        self.remaining = self.max_steps;
         self.initialize()?;
 
         let good_enough = 1000f64;
 
         for _ in 0..self.parameters.epoch {
-            self.step_limit = self.steps + self.max_steps;
+            self.remaining = self.max_steps;
             for i in self.permutate(n) {
                 let (x, y) = self.row(i);
                 self.process(i, x, y)?;
@@ -768,13 +778,13 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
             }
         }
 
-        self.step_limit = self.steps + self.max_steps;
+        self.remaining = self.max_steps;
         self.finish()?;
 
         let mut support_vectors: Vec<Vec<TX>> = Vec::new();
         let mut w: Vec<TX> = Vec::new();
 
-        let b = TX::from(self.intercept()).unwrap();
+        let b = TX::from(self.intercept()?).unwrap();
 
         for v in self.sv.iter().filter(|v| v.alpha != 0f64) {
             support_vectors.push(v.x.iter().map(|&e| TX::from(e).unwrap()).collect());
@@ -912,18 +922,27 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
         Ok(!rows.is_empty())
     }
 
-    /// Returns the intercept that gives the smallest hinge loss for the current weights.
+    /// Returns the intercept that gives the smallest hinge loss of all the rows of this binary
+    /// problem for the current weights, also the rows that are not in `sv`.
     ///
     /// The loss is convex and piecewise linear. Its slope starts at minus the number of
     /// positive rows, and it increases by one at the gradient of each row. The middle between
     /// `gmin` and `gmax` has the same loss when the optimizer reached `tol`. But when no steps
-    /// were left, `gmin` and `gmax` can be far apart, and this middle can be a bad intercept.
-    fn intercept(&self) -> f64 {
-        let positive = self.sv.iter().filter(|v| v.cmax > 0f64).count();
-        let mut grads: Vec<f64> = self.sv.iter().map(|v| v.grad).collect();
+    /// were left, `gmin` and `gmax` can be far apart, and rows that `sv` does not have can
+    /// move the minimum, so the gradients of all the rows are used.
+    fn intercept(&self) -> Result<f64, Failed> {
+        let (n, _) = self.x.shape();
+        let rows = self.indices.clone().unwrap_or_else(|| (0..n).collect());
+        let mut positive = 0;
+        let mut grads = Vec::with_capacity(rows.len());
+        for i in rows {
+            let (x, y) = self.row(i);
+            positive += usize::from(y > 0f64);
+            grads.push(self.gradient(&x, y)?);
+        }
         grads.sort_by(f64::total_cmp);
-        // `sv` always has rows of the two classes, because the weights add up to zero
-        (grads[positive - 1] + grads[positive]) / 2f64
+        // both classes are in the problem, so `0 < positive < grads.len()`
+        Ok((grads[positive - 1] + grads[positive]) / 2f64)
     }
 
     fn find_min_max_gradient(&mut self) {
@@ -1067,9 +1086,10 @@ impl<'a, TX: Number + RealNumber, TY: Number + Ord, X: Array2<TX>, Y: Array1<TY>
 
     /// Takes one step. Returns `false` if there is no step to take.
     fn smo(&mut self, idx_1: Option<usize>, idx_2: Option<usize>) -> Result<bool, Failed> {
-        if self.steps >= self.step_limit {
+        if self.remaining == 0 {
             return Ok(false);
         }
+        self.remaining -= 1;
         self.steps += 1;
 
         let Some((idx_1, idx_2)) = self.select_pair(idx_1, idx_2)? else {
@@ -1601,6 +1621,9 @@ mod tests {
         assert!(acc >= 0.9, "accuracy ({acc}) is not larger or equal to 0.9");
     }
 
+    /// With `tol = 2` the optimizer leaves out rows that are still off by up to `tol`, so the
+    /// rows of `sv` alone give another intercept than all the rows. With `tol = 0` it
+    /// cannot stop before the limit.
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test
@@ -1608,31 +1631,83 @@ mod tests {
     #[test]
     fn optimizer_stops_at_the_step_limit() {
         let (x, y) = overlapping_groups();
-        // The optimizer cannot reach this tolerance
-        let parameters = SVCParameters::default()
-            .with_c(100.0)
-            .with_tol(0.0)
-            .with_seed(Some(1));
         let kernel = Kernels::linear();
+        let mut sv_alone_is_worse = false;
 
-        for max_steps in [0, 1, 100, 1000] {
-            let mut optimizer = Optimizer::new(&x, &y, None, &parameters, &kernel, &(0, 1));
-            optimizer.step_limit = max_steps;
-            optimizer.initialize().unwrap();
-            optimizer.finish().unwrap();
-            assert_eq!(optimizer.steps, max_steps);
+        for tol in [0.0, 2.0] {
+            let parameters = SVCParameters::default()
+                .with_c(100.0)
+                .with_tol(tol)
+                .with_seed(Some(1));
 
-            // No other intercept has a smaller loss
-            let loss = |b: f64| -> f64 {
-                let sign = |v: &SupportVector| if v.cmax > 0.0 { 1.0 } else { -1.0 };
-                let losses = optimizer.sv.iter().map(|v| sign(v) * (v.grad - b));
-                losses.map(|v| v.max(0.0)).sum()
-            };
-            let best = loss(optimizer.intercept());
-            for v in optimizer.sv.iter() {
-                assert!(best <= loss(v.grad) + 1e-9, "{max_steps} steps");
+            for max_steps in [0, 1, 5, 100, 1000] {
+                let mut optimizer = Optimizer::new(&x, &y, None, &parameters, &kernel, &(0, 1));
+                optimizer.remaining = max_steps;
+                optimizer.initialize().unwrap();
+                optimizer.finish().unwrap();
+                if tol == 0.0 {
+                    assert_eq!(optimizer.remaining, 0);
+                    assert_eq!(optimizer.steps, max_steps as u64);
+                }
+
+                // All the 80 training rows, also those that the optimizer discarded
+                let rows: Vec<(f64, f64)> = (0..80)
+                    .map(|i| {
+                        let (xi, yi) = optimizer.row(i);
+                        (yi, optimizer.gradient(&xi, yi).unwrap())
+                    })
+                    .collect();
+                let loss =
+                    |b: f64| -> f64 { rows.iter().map(|&(y, g)| (y * (g - b)).max(0.0)).sum() };
+
+                // No other intercept has a smaller loss over all the rows
+                let best = loss(optimizer.intercept().unwrap());
+                for &(_, g) in rows.iter() {
+                    assert!(best <= loss(g) + 1e-9, "tol {tol}, {max_steps} steps");
+                }
+
+                // The intercept from `sv` alone
+                let positive = optimizer.sv.iter().filter(|v| v.cmax > 0f64).count();
+                let mut grads: Vec<f64> = optimizer.sv.iter().map(|v| v.grad).collect();
+                grads.sort_by(f64::total_cmp);
+                let from_sv = (grads[positive - 1] + grads[positive]) / 2.0;
+                sv_alone_is_worse |= loss(from_sv) > best + 1e-6;
             }
         }
+        assert!(sv_alone_is_worse);
+    }
+
+    /// Reported in #703: the budget must not overflow `usize` on 32-bit targets.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn step_budget_does_not_overflow_near_the_integer_limits() {
+        // the exact value in `u128`, saturated to the width of `usize`
+        let expected = |n: usize| {
+            let exact = (n as u128 * 100).min(usize::MAX as u128);
+            exact.max(MAX_STEPS as u128) as usize
+        };
+        let limits = [
+            0,
+            1,
+            10_000,
+            10_001,
+            42_949_672,
+            42_949_673,
+            u32::MAX as usize,
+            usize::MAX / 100,
+            usize::MAX / 100 + 1,
+            usize::MAX,
+        ];
+        for n in limits {
+            assert_eq!(step_budget(n), expected(n), "{n} rows");
+        }
+        assert_eq!(step_budget(usize::MAX), usize::MAX);
+        assert_eq!(step_budget(0), MAX_STEPS);
+        // 100 * n is exact when it fits, as in LIBSVM
+        assert_eq!(step_budget(20_000), 2_000_000);
     }
 
     #[cfg_attr(
