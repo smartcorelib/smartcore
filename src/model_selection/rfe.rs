@@ -68,16 +68,19 @@ pub trait FeatureWeights {
 }
 
 /// RFE parameters, matching scikit-learn's names.
+///
+/// Build parameters from [`RFEParameters::default`] and the `with_*` setters.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
 #[derive(Debug, Clone)]
 #[must_use]
+#[non_exhaustive]
 pub struct RFEParameters {
     /// How many features to keep. `None` keeps half of the features, rounded
     /// down, and at least one. Defaults to `None`.
     pub n_features_to_select: Option<usize>,
-    /// How many features to drop per round. Every round drops at least one.
-    /// Defaults to 1.
+    /// How many features to drop per round. Must be greater than zero; every
+    /// round drops at least one. Defaults to 1.
     pub step: usize,
 }
 
@@ -89,7 +92,8 @@ impl RFEParameters {
         self
     }
 
-    /// Set how many features to drop per round. Every round drops at least one.
+    /// Set how many features to drop per round. Must be greater than zero;
+    /// [`RFE::fit`] returns an error for `step = 0`.
     pub fn with_step(mut self, step: usize) -> Self {
         self.step = step;
         self
@@ -153,6 +157,9 @@ fn weakest_first(weights: &[f64]) -> Vec<usize> {
 }
 
 /// L2 norm of each row of a coefficient matrix with one row per feature.
+///
+/// The norm is accumulated with `hypot`, so large values do not overflow and
+/// small values do not underflow when squared.
 fn feature_norms_by_row<T: Number, M: Array2<T>>(coefficients: &M) -> Vec<f64> {
     let (n_features, n_targets) = coefficients.shape();
     (0..n_features)
@@ -162,14 +169,17 @@ fn feature_norms_by_row<T: Number, M: Array2<T>>(coefficients: &M) -> Vec<f64> {
                 let value = (*coefficients.get((feature, target)))
                     .to_f64()
                     .unwrap_or(f64::NAN);
-                norm += value * value;
+                norm = norm.hypot(value);
             }
-            norm.sqrt()
+            norm
         })
         .collect()
 }
 
 /// L2 norm of each column of a coefficient matrix with one column per feature.
+///
+/// The norm is accumulated with `hypot`, so large values do not overflow and
+/// small values do not underflow when squared.
 fn feature_norms_by_column<T: Number, M: Array2<T>>(coefficients: &M) -> Vec<f64> {
     let (n_outputs, n_features) = coefficients.shape();
     (0..n_features)
@@ -179,9 +189,9 @@ fn feature_norms_by_column<T: Number, M: Array2<T>>(coefficients: &M) -> Vec<f64
                 let value = (*coefficients.get((output, feature)))
                     .to_f64()
                     .unwrap_or(f64::NAN);
-                norm += value * value;
+                norm = norm.hypot(value);
             }
-            norm.sqrt()
+            norm
         })
         .collect()
 }
@@ -348,7 +358,10 @@ where
                 "n_features_to_select must be between 1 and the number of features",
             ));
         }
-        let step = parameters.step.max(1);
+        if parameters.step == 0 {
+            return Err(Failed::fit("step should be > 0"));
+        }
+        let step = parameters.step;
         let mut support = vec![true; n_features];
         let mut ranking = vec![1_usize; n_features];
 
@@ -529,10 +542,9 @@ mod tests {
             &y,
             IndexEstimator { seen: Vec::new() },
             IndexParameters,
-            RFEParameters {
-                n_features_to_select: Some(2),
-                step: 1,
-            },
+            RFEParameters::default()
+                .with_n_features_to_select(Some(2))
+                .with_step(1),
         )
         .unwrap();
 
@@ -627,12 +639,60 @@ mod tests {
             &y,
             IndexEstimator { seen: Vec::new() },
             IndexParameters,
-            RFEParameters {
-                n_features_to_select: Some(5),
-                step: 1,
-            },
+            RFEParameters::default()
+                .with_n_features_to_select(Some(5))
+                .with_step(1),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_zero_step() {
+        let x = DenseMatrix::from_2d_array(&[&[1.0, 2.0, 3.0], &[4.0, 5.0, 6.0]]).unwrap();
+        let y: Vec<f64> = vec![1.0, 2.0];
+        let result = RFE::<f64, f64, DenseF64, VectorF64, IndexEstimator, IndexParameters>::fit(
+            &x,
+            &y,
+            IndexEstimator { seen: Vec::new() },
+            IndexParameters,
+            RFEParameters::default()
+                .with_n_features_to_select(Some(1))
+                .with_step(0),
+        );
+        let Err(err) = result else {
+            panic!("step = 0 must be rejected");
+        };
+        assert_eq!(err.error(), FailedError::FitFailed);
+        assert!(err.to_string().contains("step"));
+    }
+
+    #[test]
+    fn feature_norms_are_stable_for_large_and_small_coefficients() {
+        // Direct squaring overflows for 2e200 and underflows for 2e-200, which
+        // made both features tie at infinity or zero.
+        for &(strong, weak) in &[(2e200_f64, 1e200_f64), (2e-200_f64, 1e-200_f64)] {
+            for &(first, second) in &[(strong, weak), (weak, strong)] {
+                let rows = DenseMatrix::from_2d_array(&[&[first][..], &[second][..]]).unwrap();
+                let row_norms = feature_norms_by_row(&rows);
+                assert_eq!(row_norms, vec![first, second]);
+                assert_eq!(weakest_first(&row_norms)[0], usize::from(first > second));
+
+                let columns = DenseMatrix::from_2d_array(&[&[first, second][..]]).unwrap();
+                let column_norms = feature_norms_by_column(&columns);
+                assert_eq!(column_norms, vec![first, second]);
+                assert_eq!(weakest_first(&column_norms)[0], usize::from(first > second));
+            }
+        }
+
+        // Two outputs per feature still combine with hypot.
+        let rows = DenseMatrix::<f64>::from_2d_array(&[&[3e200, 4e200]]).unwrap();
+        let norms = feature_norms_by_row(&rows);
+        assert_eq!(norms.len(), 1);
+        assert!((norms[0] - 5e200).abs() <= 5e200 * 1e-14);
+        let columns = DenseMatrix::<f64>::from_2d_array(&[&[3e-200][..], &[4e-200][..]]).unwrap();
+        let norms = feature_norms_by_column(&columns);
+        assert_eq!(norms.len(), 1);
+        assert!((norms[0] - 5e-200).abs() <= 5e-200 * 1e-14);
     }
 
     #[test]
