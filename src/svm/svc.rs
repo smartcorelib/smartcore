@@ -364,7 +364,7 @@ const MAX_STEPS: usize = 1_000_000;
 
 /// Returns the limit for the number of steps in one pass, for `n` rows. `100 * n` saturates,
 /// because it can overflow `usize` on 32-bit targets (from 42,949,673 rows).
-fn step_budget(n: usize) -> usize {
+pub(super) fn step_budget(n: usize) -> usize {
     MAX_STEPS.max(n.saturating_mul(100))
 }
 
