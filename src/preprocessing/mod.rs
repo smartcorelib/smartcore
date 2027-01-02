@@ -2,6 +2,7 @@
 pub mod categorical;
 /// Preprocess numerical matrices.
 pub mod numerical;
+pub mod ordinal;
 /// Encode a series (column, array) of categorical variables as one-hot vectors
 pub mod series_encoder;
 mod traits;

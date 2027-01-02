@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `preprocessing`: `OrdinalEncoder` replaces each selected categorical column with the index of each value among the sorted unique categories of that column, as scikit-learn's `OrdinalEncoder` does through `categories_` (#59). It keeps the matrix shape and leaves other columns unchanged, errors on unseen values, and exposes `categories()`. Categorical columns must contain whole numbers in `0..=65535`, because categories are stored as `u16` through `Categorizable`; `fit` and `transform` reject fractions, negative values, `NaN`, infinities and values above `u16::MAX` instead of rounding or saturating them. `OrdinalEncoderParams` is `#[non_exhaustive]`, constructed with `from_cat_idx` and adjusted with `with_col_idx_categorical`.
+
 ## [0.10.0] - 2026-12-28
 
 ### Added
