@@ -23,7 +23,7 @@ pub struct GridSearchCVParameters<
     K: BaseKFold,
     S: Fn(&M::RowVector, &M::RowVector) -> T,
 > {
-    _phantom: std::marker::PhantomData<(T, M)>,
+    _phantom: core::marker::PhantomData<(T, M)>,
 
     parameters_search: I,
     estimator: F,
@@ -45,7 +45,7 @@ impl<
     /// Create new GridSearchCVParameters
     pub fn new(parameters_search: I, estimator: F, score: S, cv: K) -> Self {
         GridSearchCVParameters {
-            _phantom: std::marker::PhantomData,
+            _phantom: core::marker::PhantomData,
             parameters_search,
             estimator,
             score,
@@ -56,7 +56,7 @@ impl<
 /// Exhaustive search over specified parameter values for an estimator.
 #[derive(Debug)]
 pub struct GridSearchCV<T: RealNumber, M: Array2<T>, C: Clone, E: Predictor<M, M::RowVector>> {
-    _phantom: std::marker::PhantomData<(T, M)>,
+    _phantom: core::marker::PhantomData<(T, M)>,
     predictor: E,
     /// Cross validation results.
     pub cross_validation_result: CrossValidationResult<T>,

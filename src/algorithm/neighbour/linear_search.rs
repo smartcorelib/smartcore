@@ -22,9 +22,9 @@
 //!
 //! ```
 
+use core::cmp::{Ordering, PartialOrd};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use std::cmp::{Ordering, PartialOrd};
 
 use crate::algorithm::sort::heap_select::HeapSelection;
 use crate::error::{Failed, FailedError};

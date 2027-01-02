@@ -24,7 +24,7 @@
 //! //    &[1.5, 1.0, 0.0, 1.5, 0.0, 0.0, 1.0, 0.0]
 //! //    &[1.5, 0.0, 1.0, 1.5, 0.0, 0.0, 0.0, 1.0]
 //! ```
-use std::iter::repeat_n;
+use core::iter::repeat_n;
 
 use crate::error::Failed;
 use crate::linalg::basic::arrays::Array2;
@@ -61,10 +61,10 @@ fn find_new_idxs(num_params: usize, cat_sizes: &[usize], cat_idxs: &[usize]) -> 
     let cat_idx = cat_idxs.iter().copied().chain((num_params..).take(1));
 
     // Offset is constant between two categorical values, here we calculate the number of steps
-    // that remain constant
-    let repeats = cat_idx.scan(0, |a, v| {
-        let im = v + 1 - *a;
-        *a = v;
+    // that remain constant. `next` is the first column that has no offset yet.
+    let repeats = cat_idx.scan(0, |next, v| {
+        let im = v + 1 - *next;
+        *next = v + 1;
         Some(im)
     });
 
@@ -236,6 +236,14 @@ mod tests {
         assert_eq!(find_new_idxs(0, &[], &[]), Vec::<usize>::new());
         // [0,1,2] -> [0, 1, 1, 1, 2]
         assert_eq!(find_new_idxs(3, &[3], &[1]), vec![0, 1, 4]);
+        // The columns after the last categorical column get the offset of all categorical columns.
+        assert_eq!(find_new_idxs(5, &[3, 2], &[1, 3]), vec![0, 1, 4, 5, 7]);
+        // Adjacent categorical columns.
+        assert_eq!(find_new_idxs(4, &[3, 2], &[0, 1]), vec![0, 3, 5, 6]);
+        assert_eq!(
+            find_new_idxs(5, &[2, 3, 2], &[0, 1, 2]),
+            vec![0, 2, 5, 7, 8]
+        );
     }
 
     fn build_cat_first_and_last() -> (DenseMatrix<f64>, DenseMatrix<f64>) {
@@ -329,6 +337,47 @@ mod tests {
         let oh_enc = OneHotEncoder::fit(&x, params).unwrap();
         let nm = oh_enc.transform(&x).unwrap();
         assert_eq!(nm, expected_x);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn transform_keeps_columns_after_last_categorical() {
+        // Categorical columns 1 and 3, with a numeric column after each of them.
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.5, 1.0, 2.5, 7.0, 3.5],
+            &[1.6, 2.0, 2.6, 8.0, 3.6],
+            &[1.7, 3.0, 2.7, 7.0, 3.7],
+        ])
+        .unwrap();
+        let expected_x = DenseMatrix::from_2d_array(&[
+            &[1.5, 1.0, 0.0, 0.0, 2.5, 1.0, 0.0, 3.5],
+            &[1.6, 0.0, 1.0, 0.0, 2.6, 0.0, 1.0, 3.6],
+            &[1.7, 0.0, 0.0, 1.0, 2.7, 1.0, 0.0, 3.7],
+        ])
+        .unwrap();
+        let params = OneHotEncoderParams::from_cat_idx(&[1, 3]);
+        let oh_enc = OneHotEncoder::fit(&x, params).unwrap();
+        assert_eq!(oh_enc.transform(&x).unwrap(), expected_x);
+
+        // Adjacent categorical columns, then two numeric columns.
+        let x = DenseMatrix::from_2d_array(&[
+            &[1.0, 7.0, 2.5, 3.5],
+            &[2.0, 8.0, 2.6, 3.6],
+            &[3.0, 7.0, 2.7, 3.7],
+        ])
+        .unwrap();
+        let expected_x = DenseMatrix::from_2d_array(&[
+            &[1.0, 0.0, 0.0, 1.0, 0.0, 2.5, 3.5],
+            &[0.0, 1.0, 0.0, 0.0, 1.0, 2.6, 3.6],
+            &[0.0, 0.0, 1.0, 1.0, 0.0, 2.7, 3.7],
+        ])
+        .unwrap();
+        let params = OneHotEncoderParams::from_cat_idx(&[0, 1]);
+        let oh_enc = OneHotEncoder::fit(&x, params).unwrap();
+        assert_eq!(oh_enc.transform(&x).unwrap(), expected_x);
     }
 
     #[cfg_attr(

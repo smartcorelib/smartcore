@@ -41,6 +41,11 @@ jobs:
         run: cargo build --all-features --target ${{ matrix.platform.target }}
       - name: Stable Build without features
         run: cargo build --target ${{ matrix.platform.target }}
+      - name: Check js without std_rand on the host and WebAssembly
+        if: matrix.platform.target == 'wasm32-unknown-unknown'
+        run: |
+          cargo check --lib --features js
+          cargo check --lib --features js --target wasm32-unknown-unknown
       - name: Tests
         if: matrix.platform.target == 'x86_64-unknown-linux-gnu' || matrix.platform.target == 'x86_64-pc-windows-msvc' || matrix.platform.target == 'aarch64-apple-darwin'
         run: cargo test --all-features

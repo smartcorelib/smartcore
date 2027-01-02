@@ -22,7 +22,7 @@
 //! tree.find(&5, 3); // find 3 knn points from 5
 //!
 //! ```
-use std::fmt::Debug;
+use core::fmt::Debug;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
