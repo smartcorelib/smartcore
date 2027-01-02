@@ -21,7 +21,8 @@ authors:
   - name: "smartcore Developers"
   - name: "Lorenzo (contributor)"
   - name: "Community contributors"
-version: "0.10.2"
+version: "0.10.3"
+date-released: "2027-01-02"
 preferred-citation:
   type: software
   title: "smartcore: Machine Learning in Rust"

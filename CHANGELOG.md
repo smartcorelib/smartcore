@@ -4,7 +4,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.10.3]
+## [Unreleased]
+
+## [0.10.3] - 2027-01-02
 
 ### Changed
 - `metrics`: `Cosine` uses plain sums again for rows of up to 10,000 columns, as before 0.10.2. Longer rows keep the compensated sums. `KNNClassifier`, `KNNRegressor` and `DBSCAN` with `Cosine` take less time than in 0.10.2. For the shorter rows, the distances are those of 0.10.1. They can differ from 0.10.2 in the last digits, so of two equally near rows, another one can be chosen.
@@ -18,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `linalg`: `Array2::gram` computes `self^T * self` over one triangle and mirrors off-diagonal entries. `InteriorPointOptimizer` (used by `Lasso` and `ElasticNet`) and `RidgeRegression` use it to build the Gram matrix. The change is additive and does not change fitted models (#667).
 
-## [0.10.2] - Unreleased
+## [0.10.2] - 2026-12-31
 
 ### Added
 - `metrics`: the `Distance` trait has the method `to_metric`, which converts a distance to a value that follows the triangle inequality. The default returns the distance unchanged, so existing implementations compile and give the same results. Override it for a distance that is not a metric, for example the squared Euclidean distance.
