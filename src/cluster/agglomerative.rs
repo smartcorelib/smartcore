@@ -93,7 +93,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> AgglomerativeClusteri
     /// A `Result` containing the fitted model with cluster labels, or an error if
     /// `n_clusters` is 0 or greater than the number of samples, or if a distance is `NaN`.
     pub fn fit(data: &X, parameters: AgglomerativeClusteringParameters) -> Result<Self, Failed> {
-        let (num_samples, _) = data.shape();
+        let (num_samples, num_features) = data.shape();
         let n_clusters = parameters.n_clusters;
         if n_clusters == 0 {
             return Err(Failed::because(
@@ -116,13 +116,15 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> AgglomerativeClusteri
         let mut edges = Vec::with_capacity(outside.len());
         let mut last = 0;
         while !outside.is_empty() {
-            let row = data.get_row(last);
+            let row: Vec<f64> = (0..num_features)
+                .map(|k| data.get((last, k)).to_f64().unwrap())
+                .collect();
             for &j in &outside {
                 // Not squared, so that rounding gives the same ties as in scikit-learn.
                 let distance = row
-                    .iterator(0)
-                    .zip(data.get_row(j).iterator(0))
-                    .map(|(&a, &b)| (a.to_f64().unwrap() - b.to_f64().unwrap()).powi(2))
+                    .iter()
+                    .enumerate()
+                    .map(|(k, a)| (a - data.get((j, k)).to_f64().unwrap()).powi(2))
                     .sum::<f64>()
                     .sqrt();
                 if distance.is_nan() {
@@ -268,6 +270,13 @@ mod tests {
         // Samples 1, 2 and 4 are a chain. The groups are those of scikit-learn 1.9.1.
         let labels = fit_labels(&[&[10.0], &[3.0], &[1.0], &[18.0], &[6.0]], 3).unwrap();
         assert_eq!(labels, [0, 1, 1, 2, 1]);
+    }
+
+    #[test]
+    fn test_euclidean_distance() {
+        // Sample 1 is the nearest to sample 0. With the Manhattan distance it would be sample 2.
+        let labels = fit_labels(&[&[0.0, 0.0], &[3.0, 3.0], &[-5.0, 0.0]], 2).unwrap();
+        assert_eq!(labels, [0, 0, 1]);
     }
 
     #[test]

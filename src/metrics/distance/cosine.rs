@@ -44,7 +44,7 @@ use super::Distance;
 /// columns.
 const ROUNDING_MARGIN: f64 = 1e-11;
 
-/// Longer rows use a compensated sum. Its error does not grow with `n`, but it is about 3 times slower.
+/// Longer rows use a compensated sum. Its error does not grow with `n`, but it is slower.
 pub(crate) const MAX_PLAIN_SUM: usize = 10_000;
 
 const _: () = assert!(3.0 * MAX_PLAIN_SUM as f64 * f64::EPSILON <= ROUNDING_MARGIN);
@@ -94,9 +94,8 @@ impl<T: Number> Cosine<T> {
             panic!("Input vector sizes are different.");
         }
 
-        let products = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let products = (0..x.shape())
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap());
         if x.shape() <= MAX_PLAIN_SUM {
             products.sum()
@@ -105,23 +104,10 @@ impl<T: Number> Cosine<T> {
         }
     }
 
-    /// Calculate the squared magnitude (norm squared) of a vector
-    #[inline]
-    pub(crate) fn squared_magnitude<A: ArrayView1<T>>(x: &A) -> f64 {
-        compensated_sum(x.iterator(0).map(|&a| {
-            let val = a.to_f64().unwrap();
-            val * val
-        }))
-    }
-
     /// Calculate the magnitude (Euclidean norm) of a vector
     #[inline]
     pub(crate) fn magnitude<A: ArrayView1<T>>(x: &A) -> f64 {
-        if x.shape() <= MAX_PLAIN_SUM {
-            x.norm2()
-        } else {
-            Self::squared_magnitude(x).sqrt()
-        }
+        Self::dot_product(x, x).sqrt()
     }
 
     /// Calculate cosine similarity between two vectors

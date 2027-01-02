@@ -59,9 +59,8 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Jaccard<T> {
             panic!("Input vector sizes are different");
         }
 
-        let (intersection, union): (usize, usize) = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let (intersection, union): (usize, usize) = (0..x.shape())
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(a, b)| {
                 let a_nz = *a != T::zero();
                 let b_nz = *b != T::zero();

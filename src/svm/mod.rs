@@ -38,7 +38,6 @@ use serde::{Deserialize, Serialize};
 use typetag;
 
 use crate::error::{Failed, FailedError};
-use crate::linalg::basic::arrays::ArrayView1;
 use crate::metrics::distance::euclidian::Euclidian;
 
 /// Defines a kernel function.
@@ -307,12 +306,12 @@ impl Kernels {
 /// # Returns
 ///
 /// - `Ok(f64)`: The computed kernel value.
-/// - `Err(Failed)`: If any required kernel parameter is missing.
+/// - `Err(Failed)`: If any required kernel parameter is missing, or if `x_i` and `x_j` have different lengths.
 ///
 /// # Errors
 ///
 /// Returns `Err(Failed)` if a required parameter (such as `gamma`, `degree`, or `coef0`)
-/// is `None` for the selected kernel variant.
+/// is `None` for the selected kernel variant, or if `x_i` and `x_j` have different lengths.
 ///
 /// # Example
 ///
@@ -340,8 +339,11 @@ impl Kernel for Kernels {
     }
 
     fn apply(&self, x_i: &Vec<f64>, x_j: &Vec<f64>) -> Result<f64, Failed> {
+        if x_i.len() != x_j.len() {
+            return Err(Failed::input("x_i and x_j should have the same length"));
+        }
         match self {
-            Kernels::Linear => Ok(x_i.dot(x_j)),
+            Kernels::Linear => Ok(dot(x_i, x_j)),
             Kernels::RBF { gamma } => {
                 let gamma = gamma.ok_or_else(|| {
                     Failed::because(FailedError::ParametersError, "gamma not set")
@@ -362,8 +364,7 @@ impl Kernel for Kernels {
                 let coef0 = coef0.ok_or_else(|| {
                     Failed::because(FailedError::ParametersError, "coef0 not set")
                 })?;
-                let dot = x_i.dot(x_j);
-                Ok((gamma * dot + coef0).powf(degree))
+                Ok((gamma * dot(x_i, x_j) + coef0).powf(degree))
             }
             Kernels::Sigmoid { gamma, coef0 } => {
                 let gamma = gamma.ok_or_else(|| {
@@ -372,11 +373,16 @@ impl Kernel for Kernels {
                 let coef0 = coef0.ok_or_else(|| {
                     Failed::because(FailedError::ParametersError, "coef0 not set")
                 })?;
-                let dot = x_i.dot(x_j);
-                Ok((gamma * dot + coef0).tanh())
+                Ok((gamma * dot(x_i, x_j) + coef0).tanh())
             }
         }
     }
+}
+
+/// Dot product of two rows of the same length. `ArrayView1::dot` takes a trait object, which costs a virtual call for
+/// each element.
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
 }
 
 #[cfg(test)]
@@ -406,6 +412,25 @@ mod tests {
         let v2 = vec![4., 5., 6.];
 
         assert_eq!(32f64, Kernels::linear().apply(&v1, &v2).unwrap());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn kernels_return_an_error_for_different_lengths() {
+        for kernel in [
+            Kernels::linear(),
+            Kernels::rbf().with_gamma(0.5),
+            Kernels::polynomial()
+                .with_degree(2.)
+                .with_gamma(0.5)
+                .with_coef0(1.),
+            Kernels::sigmoid().with_gamma(0.5).with_coef0(1.),
+        ] {
+            assert!(kernel.apply(&vec![1., 2.], &vec![1., 2., 3.]).is_err());
+        }
     }
 
     #[cfg_attr(
@@ -463,6 +488,6 @@ mod tests {
             .unwrap()
             .abs();
 
-        assert!((0.3969f64 - result) < 1e-4);
+        assert!((0.3969f64 - result).abs() < 1e-4);
     }
 }

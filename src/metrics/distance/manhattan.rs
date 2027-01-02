@@ -53,9 +53,8 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Manhattan<T> {
             panic!("Input vector sizes are different");
         }
 
-        let dist: f64 = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let dist: f64 = (0..x.shape())
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(&a, &b)| (a.to_f64().unwrap() - b.to_f64().unwrap()).abs())
             .sum();
 

@@ -35,6 +35,8 @@ impl<T: Debug + Display + Copy + Sized> Array<T, usize> for &[T] {
 }
 
 impl<T: Debug + Display + Copy + Sized> Array<T, usize> for Vec<T> {
+    // Without `#[inline]`, a build with `opt-level = "s"` calls this function for each element of a row.
+    #[inline]
     fn get(&self, i: usize) -> &T {
         &self[i]
     }
