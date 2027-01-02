@@ -81,6 +81,7 @@ use crate::linalg::basic::arrays::{Array1, Array2};
 use crate::numbers::basenum::Number;
 use crate::numbers::floatnum::FloatNumber;
 
+use crate::svm::svc::step_budget;
 use crate::svm::{Kernel, Kernels, check_features};
 
 /// SVR Parameters
@@ -348,7 +349,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
             gmaxindex: 0,
             tau: T::from_f64(1e-12).unwrap(),
             sv: support_vectors,
-            max_iterations: 49999,
+            max_iterations: step_budget(n),
         })
     }
 
@@ -396,7 +397,7 @@ impl<'a, T: Number + FloatNumber + PartialOrd> Optimizer<'a, T> {
         self.find_min_max_gradient();
 
         while self.gmax - self.gmin > self.tol {
-            if n_iteration > self.max_iterations {
+            if n_iteration >= self.max_iterations {
                 break;
             }
             let v1 = self.svmax;
@@ -588,6 +589,32 @@ mod tests {
         // assert_eq!(next.eps, 1.);
         // assert_eq!(next.kernel, LinearKernel {});
         // assert!(iter.next().is_none());
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn svr_trains_until_optimal_with_unscaled_features() {
+        // y is linear in x and c is large enough, so the optimal model is within eps of every sample
+        let rows: Vec<Vec<f64>> = (0..20)
+            .map(|i| vec![f64::from(i % 5), f64::from(i * 7 % 20) * 30.0])
+            .collect();
+        let y: Vec<f64> = rows.iter().map(|r| 3.0 * r[0] + 0.02 * r[1]).collect();
+        let x = DenseMatrix::from_2d_vec(&rows).unwrap();
+
+        let params = SVRParameters::default()
+            .with_eps(0.1)
+            .with_c(10.0)
+            .with_kernel(Kernels::linear());
+        let y_hat = SVR::fit(&x, &y, &params)
+            .and_then(|svr| svr.predict(&x))
+            .unwrap();
+
+        for (predicted, expected) in y_hat.iter().zip(&y) {
+            assert!((predicted - expected).abs() < 0.102);
+        }
     }
 
     #[cfg_attr(
