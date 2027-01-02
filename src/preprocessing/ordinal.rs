@@ -2,6 +2,13 @@
 //! Transform a data [Matrix](../../linalg/trait.BaseMatrix.html) by replacing every categorical variable
 //! with its ordinal index (the position of the value among the sorted unique values of its column).
 //!
+//! ### Limitations
+//! Categorical values must be whole numbers in `0..=65535`, because the crate's
+//! `Categorizable` trait stores categories as `u16`. `fit` and `transform`
+//! reject fractions, negative values, `NaN`, infinities and values above
+//! `u16::MAX` instead of rounding or saturating them. This restriction is
+//! tracked in [#59](https://github.com/smartcorelib/smartcore/issues/59).
+//!
 //! ### Usage Example
 //! ```
 //! use smartcore::linalg::basic::arrays::Array;
@@ -26,10 +33,20 @@ use crate::linalg::basic::arrays::Array2;
 
 use crate::preprocessing::traits::{CategoricalFloat, Categorizable};
 
-/// Reject values that would collide once cast to `CategoricalFloat` (`u16`):
-/// fractions truncate, negatives wrap and NaN becomes zero.
+/// Check that a value is a whole number in `0..=u16::MAX`, so that the cast to
+/// `CategoricalFloat` (`u16`) preserves it exactly.
+fn is_representable<T: Categorizable>(value: T) -> bool {
+    let Some(raw) = value.to_f64() else {
+        return false;
+    };
+    raw.is_finite() && raw >= 0.0 && raw <= f64::from(u16::MAX) && raw.fract() == 0.0
+}
+
+/// Reject values that would collide or change once cast to `CategoricalFloat`
+/// (`u16`): fractions truncate, negatives and large values saturate, and NaN
+/// becomes zero.
 fn check_representable<T: Categorizable>(values: &[T], column: usize) -> Result<(), String> {
-    if values.iter().copied().all(|value| value.is_valid()) {
+    if values.iter().copied().all(is_representable) {
         return Ok(());
     }
     Err(format!(
@@ -38,19 +55,39 @@ fn check_representable<T: Categorizable>(values: &[T], column: usize) -> Result<
 }
 
 /// OrdinalEncoder Parameters
+///
+/// Construct parameters with [`OrdinalEncoderParams::from_cat_idx`], then
+/// adjust them with the `with_*` setters.
+///
+/// Categorical values must be whole numbers in `0..=65535`: categories are
+/// stored as `u16` (`CategoricalFloat`), the current restriction of the
+/// `Categorizable` trait tracked in
+/// [#59](https://github.com/smartcorelib/smartcore/issues/59). `fit` and
+/// `transform` reject other real values.
 #[derive(Debug, Clone)]
 #[must_use]
+#[non_exhaustive]
 pub struct OrdinalEncoderParams {
     /// Column numbers that contain a categorical variable
     pub col_idx_categorical: Option<Vec<usize>>,
 }
 
 impl OrdinalEncoderParams {
-    /// Generate parameters from categorical variable column numbers
+    /// Generate parameters from categorical variable column numbers.
+    ///
+    /// This is the constructor path for `OrdinalEncoderParams`.
     pub fn from_cat_idx(categorical_params: &[usize]) -> Self {
         Self {
             col_idx_categorical: Some(categorical_params.to_vec()),
         }
+    }
+
+    /// Set the column numbers that contain a categorical variable.
+    ///
+    /// Columns are sorted and duplicate indices are ignored during `fit`.
+    pub fn with_col_idx_categorical(mut self, categorical_params: &[usize]) -> Self {
+        self.col_idx_categorical = Some(categorical_params.to_vec());
+        self
     }
 }
 
@@ -213,6 +250,55 @@ mod tests {
                 "{value} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn rejects_values_close_to_a_category_at_fit_and_transform() {
+        // The Categorizable tolerance accepted these and mapped them to 1 and 0.
+        for value in [1.0005, -0.0005] {
+            let data = DenseMatrix::from_2d_array(&[&[value]]).unwrap();
+            assert!(
+                OrdinalEncoder::fit(&data, OrdinalEncoderParams::from_cat_idx(&[0])).is_err(),
+                "{value} must be rejected at fit"
+            );
+        }
+
+        let data = DenseMatrix::from_2d_array(&[&[0.0], &[1.0]]).unwrap();
+        let encoder = OrdinalEncoder::fit(&data, OrdinalEncoderParams::from_cat_idx(&[0])).unwrap();
+        for value in [1.0005, -0.0005] {
+            let input = DenseMatrix::from_2d_array(&[&[value]]).unwrap();
+            assert!(
+                encoder.transform(&input).is_err(),
+                "{value} must be rejected at transform"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_both_valid_endpoints_at_fit_and_transform() {
+        let data = DenseMatrix::from_2d_array(&[&[0.0], &[65535.0]]).unwrap();
+        let encoder = OrdinalEncoder::fit(&data, OrdinalEncoderParams::from_cat_idx(&[0])).unwrap();
+        assert_eq!(encoder.categories()[0], vec![0_u16, 65535]);
+        let encoded = encoder.transform(&data).unwrap();
+        assert_eq!(*encoded.get((0, 0)), 0.0);
+        assert_eq!(*encoded.get((1, 0)), 1.0);
+
+        let endpoints = DenseMatrix::from_2d_array(&[&[65535.0], &[0.0]]).unwrap();
+        let encoded = encoder.transform(&endpoints).unwrap();
+        assert_eq!(*encoded.get((0, 0)), 1.0);
+        assert_eq!(*encoded.get((1, 0)), 0.0);
+    }
+
+    #[test]
+    fn with_col_idx_categorical_sets_the_categorical_columns() {
+        let data = DenseMatrix::from_2d_array(&[&[1.0, 5.0], &[2.0, 6.0]]).unwrap();
+        let params = OrdinalEncoderParams::from_cat_idx(&[0]).with_col_idx_categorical(&[1]);
+        let encoder = OrdinalEncoder::fit(&data, params).unwrap();
+        let encoded = encoder.transform(&data).unwrap();
+        assert_eq!(*encoded.get((0, 0)), 1.0);
+        assert_eq!(*encoded.get((1, 0)), 2.0);
+        assert_eq!(*encoded.get((0, 1)), 0.0);
+        assert_eq!(*encoded.get((1, 1)), 1.0);
     }
 
     #[test]
