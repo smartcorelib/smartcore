@@ -54,9 +54,8 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Hamming<T> {
             panic!("Input vector sizes are different");
         }
 
-        let dist: usize = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let dist: usize = (0..x.shape())
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(a, b)| match a != b {
                 true => 1,
                 false => 0,
@@ -83,5 +82,19 @@ mod tests {
         let h: f64 = Hamming::new().distance(&a, &b);
 
         assert!((h - 0.42857142).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn hamming_distance_reads_every_element() {
+        let a = vec![1; 4];
+        for i in 0..a.len() {
+            let mut b = a.clone();
+            b[i] = 0;
+            assert_eq!(Hamming::new().distance(&a, &b), 0.25);
+        }
     }
 }

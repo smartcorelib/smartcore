@@ -115,9 +115,8 @@ impl<T: Number, A: ArrayView1<T>> Distance<A> for Mahalanobis<T, DenseMatrix<f64
 
         let n = x.shape();
 
-        let z: Vec<f64> = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let z: Vec<f64> = (0..n)
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(&a, &b)| a.to_f64().unwrap() - b.to_f64().unwrap())
             .collect();
 

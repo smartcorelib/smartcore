@@ -54,9 +54,8 @@ impl<T: Number> Euclidian<T> {
             panic!("Input vector sizes are different.");
         }
 
-        let sum: f64 = x
-            .iterator(0)
-            .zip(y.iterator(0))
+        let sum: f64 = (0..x.shape())
+            .map(|i| (x.get(i), y.get(i)))
             .map(|(&a, &b)| {
                 let r = a.to_f64().unwrap() - b.to_f64().unwrap();
                 r * r

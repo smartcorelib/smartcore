@@ -340,11 +340,11 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>> KMeans<TX, TY, X, Y> 
             let mut min_dist = f64::MAX;
             let mut best_cluster = 0;
 
+            x.get_row(i)
+                .iterator(0)
+                .zip(row.iter_mut())
+                .for_each(|(&x, r)| *r = x.to_f64().unwrap());
             for j in 0..self.k {
-                x.get_row(i)
-                    .iterator(0)
-                    .zip(row.iter_mut())
-                    .for_each(|(&x, r)| *r = x.to_f64().unwrap());
                 let dist = Euclidian::squared_distance(&row, &self.centroids[j]);
                 if dist < min_dist {
                     min_dist = dist;

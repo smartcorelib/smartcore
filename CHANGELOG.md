@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `metrics`, `svm`, `cluster`: the nearest neighbour, SVM and clustering models take less time, with the same results. The built-in kernels, `AgglomerativeClustering` and all distances except `Minkowski` compare rows without boxed iterators.
+- `svm`: `Kernels::apply` returns an error if the two rows have different lengths. Before this change, it panicked.
+
 ### Fixed
 - `svm`: `SVR::fit` can take 1,000,000 optimization steps, or `100 * n` for more than 10,000 rows, as `SVC::fit`. Before this change, the limit was 50,000, and `fit` could return a model that was far from the optimum, without an error, for example for a linear kernel with features that are not scaled. A fit that reached the old limit can take longer and give different predictions when you fit it again. A fit that reaches the new limit before `tol` is still approximate.
 
