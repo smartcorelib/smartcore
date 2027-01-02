@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `cluster`: `DBSCAN::predict` counts only the core points within `eps`. Before this change, it also counted border points and noise, so a training sample that `fit` found to be noise could get the label of a cluster, and a sample in a cluster could get the label 0 or the label of a different cluster. The layout of saved models does not change.
   - **Migration:** models saved by earlier versions load and predict as before, so fit them again to get the correct labels. Earlier versions do not recognise the new marker for border points and noise, so a model fitted with this version can give different labels when one of them loads it.
 
+### Added
+- `linalg`: `Array2::gram` computes `self^T * self` over one triangle and mirrors off-diagonal entries. `InteriorPointOptimizer` (used by `Lasso` and `ElasticNet`) and `RidgeRegression` use it to build the Gram matrix. The change is additive and does not change fitted models (#667).
+
 ## [0.10.2] - Unreleased
 
 ### Added

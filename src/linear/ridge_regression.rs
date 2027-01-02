@@ -598,9 +598,8 @@ impl<
         parameters: &RidgeRegressionParameters<TX>,
     ) -> Result<X, Failed> {
         let (_, p) = x.shape();
-        let x_t = x.transpose();
-        let x_t_y = x_t.matmul(&y_column);
-        let mut x_t_x = x_t.matmul(x);
+        let x_t_y = x.ab(true, &y_column, false);
+        let mut x_t_x = x.gram();
 
         for i in 0..p {
             x_t_x.add_element_mut((i, i), parameters.alpha);
