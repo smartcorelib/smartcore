@@ -37,7 +37,7 @@ Add to Cargo.toml:
 
 ```toml
 [dependencies]
-smartcore = "0.10.2"
+smartcore = "0.10.3"
 ```
 
 For the latest changes from the `main` branch:
@@ -55,7 +55,15 @@ Optional features (examples):
 
 Check Cargo.toml for available features and compatibility notes.
 
-## Compatibility in 0.10.2
+## Compatibility in 0.10.3
+
+Refit saved DBSCAN models to use core points only for prediction. Retraining
+SVC can change fitted values and take longer. Cosine rounding can change
+neighbour selection. Precision, recall and F1 now use macro averaging for two
+classes when neither label is 1. CategoricalNB retains evidence from other
+features when a category exceeds its training maximum.
+
+### Changes in 0.10.2
 
 The optional `lazymatrix` dependency now uses version 0.17.0.
 
@@ -82,7 +90,7 @@ Integer distances now convert each input to `f64` before subtraction. Distinct i
 >
 > ```toml
 > [dependencies]
-> smartcore = { version = "0.10.2", features = ["datasets", "std_rand"] }
+> smartcore = { version = "0.10.3", features = ["datasets", "std_rand"] }
 > ```
 
 ## Quick start
