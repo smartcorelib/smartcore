@@ -8,6 +8,8 @@
 //!
 //! For binary classification, this is the F-measure of the positive class (assumed to be 1.0).
 //! For multiclass, this is the macro-averaged F-measure (mean of the per-class F-measures).
+//! Two classes are scored as binary only if `y_true` contains the label 1. For two other labels,
+//! such as 0 and 2, this is the macro average, as for multiclass.
 //!
 //! Example:
 //!
@@ -41,7 +43,7 @@ use core::marker::PhantomData;
 use serde::{Deserialize, Serialize};
 
 use crate::linalg::basic::arrays::ArrayView1;
-use crate::metrics::confusion::ConfusionCounts;
+use crate::metrics::confusion::{ConfusionCounts, label_bits};
 use crate::metrics::precision::Precision;
 use crate::metrics::recall::Recall;
 use crate::numbers::basenum::Number;
@@ -100,7 +102,7 @@ impl<T: Number> Metrics<T> for F1<T> {
         let counts = ConfusionCounts::new(y_true, y_pred);
         let classes = counts.classes_set().len();
 
-        if classes == 2 {
+        if counts.is_binary(label_bits(T::one())) {
             // Binary case: F-measure of the positive class. The positive
             // class is assumed to be T::one() (i.e. 1.0 when labels are
             // 0.0/1.0) — the convention baked into Precision and Recall,
@@ -114,8 +116,9 @@ impl<T: Number> Metrics<T> for F1<T> {
                 0.0
             }
         } else {
-            // Multiclass case (including classes == 1, where the macro
-            // F-beta is just the single class's F-beta): macro F-measure is
+            // Multiclass case (including two classes without the positive
+            // label, and classes == 1, where the macro F-beta is just the
+            // single class's F-beta): macro F-measure is
             // the mean of the per-class F-measures, not the F-measure of the
             // macro-averaged precision and recall. Per-class precision and
             // recall are sourced from `Precision` and `Recall` to keep a
@@ -256,6 +259,40 @@ mod tests {
 
         let perfect: f64 = F1::new_with(1.0).get_score(&y_true, &y_true);
         assert!((perfect - 1.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn f1_two_classes_without_positive_label() {
+        // No label is 1, so the score is the macro average.
+        let y_true: Vec<i32> = vec![0, 2, 2, 0];
+        let y_pred: Vec<i32> = vec![0, 2, 0, 0];
+
+        let score: f64 = F1::new_with(1.0).get_score(&y_true, &y_pred);
+        let perfect: f64 = F1::new_with(1.0).get_score(&y_true, &y_true);
+
+        // Class 0: 0.8, class 2: 2/3
+        assert!((score - (0.8 + 2.0 / 3.0) / 2.0).abs() < 1e-8);
+        assert!((perfect - 1.0).abs() < 1e-8);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn f1_positive_label_only_predicted() {
+        // Only y_true decides, so a predicted 1 does not select binary scoring.
+        let y_true: Vec<i32> = vec![0, 2];
+        let y_pred: Vec<i32> = vec![0, 1];
+
+        let score: f64 = F1::new_with(1.0).get_score(&y_true, &y_pred);
+
+        // Class 0: 1, class 2: 0
+        assert!((score - 0.5).abs() < 1e-8);
     }
 
     #[cfg_attr(

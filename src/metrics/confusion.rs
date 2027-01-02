@@ -79,6 +79,15 @@ impl ConfusionCounts {
         &self.classes_set
     }
 
+    /// Whether `y_true` has exactly two classes and one of them is the
+    /// positive label with the given bit pattern.
+    ///
+    /// If this is false, there is no positive class to score, and the metrics
+    /// use the macro average.
+    pub(crate) fn is_binary(&self, positive_bits: u64) -> bool {
+        self.classes_set.len() == 2 && self.classes_set.contains(&positive_bits)
+    }
+
     /// Number of predictions equal to the label with the given bit pattern.
     pub(crate) fn predicted(&self, bits: u64) -> usize {
         *self.predicted.get(&bits).unwrap_or(&0)
