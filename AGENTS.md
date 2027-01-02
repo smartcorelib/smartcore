@@ -68,6 +68,23 @@ When touching feature-gated code, run at least `cargo build --all-features` and 
 - IO-related code should prefer abstractions that make non-IO testing straightforward (see `readers/iotesting`).
 - Dataset serialization helpers should be gated so they do not trigger unintended file writes on wasm targets.
 
+## Fail early on invalid input
+
+Callers must supply inputs that meet each method's documented requirements.
+If a method detects a violation, stop at the first point where the violation
+is clear. Return an `Err` if the method returns `Result`. Otherwise panic,
+and document the condition in the method's `# Panics` section. For example,
+check a required matrix width before processing rows.
+
+Keep the library lightweight. Use information already available to the
+method. Avoid extra data passes or allocations to detect every possible
+invalid input.
+
+Preserve existing `Result` error contracts. Changing a documented `Err`
+to a panic is a breaking change. Follow the stable API rules below.
+
+See the [design discussion on issue #694](https://github.com/smartcorelib/smartcore/issues/694#issuecomment-8258317228).
+
 ## Pull request workflow
 
 - Open an issue describing the change before starting significant work.

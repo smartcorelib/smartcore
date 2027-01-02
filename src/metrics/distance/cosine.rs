@@ -37,20 +37,17 @@ use crate::numbers::basenum::Number;
 
 use super::Distance;
 
-/// Margin added to the distance before the square root in `to_metric`.
-///
-/// Near 0 the square root amplifies rounding errors (1e-16 in the distance becomes 1e-8), so the margin must exceed the
-/// error. If the computed distances are within `delta` of the exact ones and `sqrt` of the exact distance follows the
-/// triangle inequality, `sqrt(d + margin)` follows it as well when `margin >= 3 * delta`: squaring
-/// `sqrt(dxy + delta + m) <= sqrt(dxz - delta + m) + sqrt(dzy - delta + m)` leaves `2m - 2delta + 2 sqrt(..) sqrt(..)`
-/// on the right, which is at least `2m - 2delta + 2 sqrt(dxz dzy)`, so `m >= 3 delta` is enough.
-///
-/// `delta` is bounded because the sums in `cosine_similarity` are compensated (see `compensated_sum`): the error of
-/// the dot product (relative to `|x| |y|`, since `sum |x_i y_i| <= |x| |y|`) and of each norm is `eps + O(n eps^2)`
-/// and does not grow with the length `n` of the vectors. The similarity then has an error of about `6 eps` (~7e-16)
-/// plus `3 n eps^2`, below 1e-13 for any `n` below 1e18; that is under a third of the margin.
-/// 1e-12 was not enough with sequential sums: their error is about `n eps`, 1.1e-11 for `n = 100001`.
-const ROUNDING_MARGIN: f64 = 1e-12;
+/// Margin for the rounding error of a cosine distance. Near 0, the square root makes this error much larger: an error
+/// of 1e-16 in the distance becomes 1e-8. The square root of `d + margin` follows the triangle inequality if the margin
+/// is at least 3 times the error. For `n` columns, plain sums have an error of at most about `n * f64::EPSILON`: one
+/// half comes from the dot product and one quarter from each norm. So this margin is enough up to `MAX_PLAIN_SUM`
+/// columns.
+const ROUNDING_MARGIN: f64 = 1e-11;
+
+/// Longer rows use a compensated sum. Its error does not grow with `n`, but it is about 3 times slower.
+pub(crate) const MAX_PLAIN_SUM: usize = 10_000;
+
+const _: () = assert!(3.0 * MAX_PLAIN_SUM as f64 * f64::EPSILON <= ROUNDING_MARGIN);
 
 /// Neumaier's compensated sum: error `eps |sum|` plus `O(n eps^2) sum |v_i|`, instead of the `n eps sum |v_i|` of a
 /// sequential sum. Chosen over pairwise summation because the bound does not depend on `n`.
@@ -97,11 +94,15 @@ impl<T: Number> Cosine<T> {
             panic!("Input vector sizes are different.");
         }
 
-        compensated_sum(
-            x.iterator(0)
-                .zip(y.iterator(0))
-                .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap()),
-        )
+        let products = x
+            .iterator(0)
+            .zip(y.iterator(0))
+            .map(|(&a, &b)| a.to_f64().unwrap() * b.to_f64().unwrap());
+        if x.shape() <= MAX_PLAIN_SUM {
+            products.sum()
+        } else {
+            compensated_sum(products)
+        }
     }
 
     /// Calculate the squared magnitude (norm squared) of a vector
@@ -113,10 +114,14 @@ impl<T: Number> Cosine<T> {
         }))
     }
 
-    /// Calculate the magnitude (Euclidean norm) of a vector. Not `norm2`: its sequential sum breaks the error bound
+    /// Calculate the magnitude (Euclidean norm) of a vector
     #[inline]
     pub(crate) fn magnitude<A: ArrayView1<T>>(x: &A) -> f64 {
-        Self::squared_magnitude(x).sqrt()
+        if x.shape() <= MAX_PLAIN_SUM {
+            x.norm2()
+        } else {
+            Self::squared_magnitude(x).sqrt()
+        }
     }
 
     /// Calculate cosine similarity between two vectors
@@ -295,30 +300,51 @@ mod tests {
         }
     }
 
-    // Counterexample from the review of #693: with sequential sums the dot product of x and y loses 1.1e-11, which
-    // gives sqrt(d(x, y)) = 3.48e-6 > sqrt(d(x, z)) + sqrt(d(z, y)) = 2e-6 with the old fixed margin.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn only_long_rows_use_a_compensated_sum() {
+        // 1e16 + 1 rounds to 1e16, so a plain sum loses the small values.
+        let row = |start: [f64; 3], n: usize| {
+            let mut v = vec![0.0; n];
+            v[..3].copy_from_slice(&start);
+            v
+        };
+        let dot = |n| Cosine::dot_product(&row([1e16, 1.0, -1e16], n), &vec![1.0; n]);
+        let norm = |n| Cosine::magnitude(&row([1e8, 1.0, 1.0], n));
+
+        assert_eq!((0.0, 1e8), (dot(MAX_PLAIN_SUM), norm(MAX_PLAIN_SUM)));
+        assert_eq!(1.0, dot(MAX_PLAIN_SUM + 1));
+        assert!(norm(MAX_PLAIN_SUM + 1) > 1e8);
+    }
+
+    // The vectors of the review on #693: for 100001 values, plain sums lose about 1e-11.
     #[cfg_attr(
         all(target_arch = "wasm32", not(target_os = "wasi")),
         wasm_bindgen_test::wasm_bindgen_test
     )]
     #[test]
     fn cosine_to_metric_follows_triangle_inequality_for_long_vectors() {
-        let long = |tail: f64| {
-            let mut v = vec![tail; 100_001];
-            v[0] = 1.0;
-            v
-        };
-        let points = [long(1e-8), long(-1e-8), long(0.0)];
-        let cosine = Cosine::new();
-        let metric = |a: &Vec<f64>, b: &Vec<f64>| {
-            let d: f64 = cosine.distance(a, b);
-            Distance::<Vec<f64>>::to_metric(&cosine, d)
-        };
+        for n in [MAX_PLAIN_SUM, MAX_PLAIN_SUM + 1, 100_001] {
+            let long = |tail: f64| {
+                let mut v = vec![tail; n];
+                v[0] = 1.0;
+                v
+            };
+            let points = [long(1e-8), long(-1e-8), long(0.0)];
+            let cosine = Cosine::new();
+            let metric = |a: &Vec<f64>, b: &Vec<f64>| {
+                let d: f64 = cosine.distance(a, b);
+                Distance::<Vec<f64>>::to_metric(&cosine, d)
+            };
 
-        for a in &points {
-            for b in &points {
-                for c in &points {
-                    assert!(metric(a, c) <= metric(a, b) + metric(b, c));
+            for a in &points {
+                for b in &points {
+                    for c in &points {
+                        assert!(metric(a, c) <= metric(a, b) + metric(b, c), "{n} columns");
+                    }
                 }
             }
         }

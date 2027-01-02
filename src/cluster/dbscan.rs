@@ -56,6 +56,10 @@ use crate::metrics::distance::{Distance, Distances};
 use crate::numbers::basenum::Number;
 use crate::tree::decision_tree_classifier::which_max;
 
+/// The label of border points and noise in a fitted model. `predict` does not count them.
+/// Models saved up to 0.10.2 do not have it: they keep the cluster of a border point, and -1 for noise.
+const NOT_CORE: i16 = -4;
+
 /// DBSCAN clustering algorithm
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug)]
@@ -292,6 +296,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
 
         let n = x.shape().0;
         let mut y = vec![undefined; n];
+        let mut is_core = vec![false; n];
 
         let algo = parameters.algorithm.fit(
             x.row_iter()
@@ -310,6 +315,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
                     y[i] = outlier;
                 } else {
                     y[i] = k;
+                    is_core[i] = true;
 
                     for j in 0..neighbors.len() {
                         if y[neighbors[j].0] == undefined {
@@ -331,6 +337,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
                                 algo.find_radius(neighbor.2, parameters.eps)?;
 
                             if secondary_neighbors.len() >= parameters.min_samples {
+                                is_core[index] = true;
                                 for j in 0..secondary_neighbors.len() {
                                     let label = y[secondary_neighbors[j].0];
                                     if label == undefined {
@@ -350,6 +357,12 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
             }
         }
 
+        for (label, core) in y.iter_mut().zip(is_core) {
+            if !core {
+                *label = NOT_CORE;
+            }
+        }
+
         Ok(DBSCAN {
             cluster_labels: y,
             num_classes: k as usize,
@@ -364,7 +377,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
     /// Predict clusters for `x`
     /// * `x` - matrix with new data to transform of size _KxM_ , where _K_ is number of new samples and _M_ is number of features.
     ///
-    /// Clusters are numbered from 1. Noise gets the label 0, and so does a sample with no training point within `eps`.
+    /// Clusters are numbered from 1. Noise gets the label 0, and so does a sample with no core point within `eps`.
     pub fn predict(&self, x: &X) -> Result<Y, Failed> {
         let (n, _) = x.shape();
         let mut result = Y::zeros(n);
@@ -380,6 +393,9 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
             let mut label = vec![0usize; self.num_classes + 1];
             for neighbor in neighbors {
                 let yi = self.cluster_labels[neighbor.0];
+                if yi == NOT_CORE {
+                    continue;
+                }
                 if yi < 0 {
                     label[self.num_classes] += 1;
                 } else {
@@ -387,7 +403,7 @@ impl<TX: Number, TY: Number, X: Array2<TX>, Y: Array1<TY>, D: Distance<Vec<TX>>>
                 }
             }
             let class = which_max(&label);
-            // `label` is all zeros when no training point is within `eps`: that is noise.
+            // `label` is all zeros when no core point is within `eps`: that is noise.
             if class != self.num_classes && label[class] > 0 {
                 result.set(i, TY::from(class + 1).unwrap());
             } else {
@@ -513,6 +529,53 @@ mod tests {
 
             assert_eq!(labels, vec![1, 2, 0]);
         }
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    fn predict_noise_near_a_border_point() {
+        // 1.6 is a border point of the cluster, and 2.4 is near 1.6 only.
+        let x =
+            DenseMatrix::from_2d_array(&[&[0.0], &[0.2], &[0.4], &[0.8], &[1.6], &[2.4]]).unwrap();
+        let parameters = DBSCANParameters::default()
+            .with_eps(0.9)
+            .with_min_samples(4);
+        let dbscan = DBSCAN::fit(&x, parameters).unwrap();
+
+        let labels: Vec<i32> = dbscan.predict(&x).unwrap();
+
+        assert_eq!(labels, vec![1, 1, 1, 1, 1, 0]);
+    }
+
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(target_os = "wasi")),
+        wasm_bindgen_test::wasm_bindgen_test
+    )]
+    #[test]
+    #[cfg(feature = "serde")]
+    fn predict_with_saved_models() {
+        type Model = DBSCAN<i32, i32, DenseMatrix<i32>, Vec<i32>, Euclidian<i32>>;
+        let x = DenseMatrix::from_2d_array(&[&[0], &[2], &[4], &[8], &[16], &[24]]).unwrap();
+        let parameters = DBSCANParameters::default()
+            .with_eps(9.0)
+            .with_min_samples(4)
+            .with_algorithm(KNNAlgorithmName::LinearSearch);
+        let dbscan: Model = DBSCAN::fit(&x, parameters).unwrap();
+
+        let bytes = postcard::to_allocvec(&dbscan).unwrap();
+        let loaded: Model = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.predict(&x).unwrap(), vec![1, 1, 1, 1, 1, 0]);
+
+        // The same model saved by 0.10.2 keeps its predictions.
+        let bytes = [
+            6, 0, 0, 0, 0, 0, 1, 1, 0, 6, 1, 0, 1, 4, 1, 8, 1, 16, 1, 32, 1, 48, 0, 0, 0, 0, 0, 0,
+            34, 64,
+        ];
+        let loaded: Model = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.predict(&x).unwrap(), vec![1, 1, 1, 1, 1, 1]);
     }
 
     #[cfg_attr(
